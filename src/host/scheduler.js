@@ -3,6 +3,11 @@
 // 看门狗只覆盖「一次 curl（spec 15s）+ 队列最小间隔」；重试链的重播种/退避在闸外
 // 进行（见 plugin.js getJSON.attemptChain），不受看门狗约束——链路总时长由客户端
 // 25s 超时兜底（src/client/transport.js）。
+// 看门狗语义（并发不变式）：超时只向调用方报错，不释放调度槽——槽位仅在 fn 真正
+// 结算后由 finally 释放。旧实现超时即 rel() 会提前放行下一个 waiter，而"判死"的
+// fn（curl 已发出）仍在飞：瞬时并发突破上限 2；shell 层持续挂死时每 30s 泄漏一个
+// 永不结算的 curl，形成无上限的孤儿风暴。代价是彻底挂死的 fn 会钉死槽位（诚实
+// 状态：running/waiters 经 debug RPC 可观测），排队中的请求由客户端 25s 超时报错。
 export function makeScheduler(timeoutFn) {
   const MIN_GAP_MS = 100
   const MAX_CONCURRENCY = 2
@@ -40,7 +45,7 @@ export function makeScheduler(timeoutFn) {
           if (fnName === 'resolve') resolve(arg)
           else reject(arg)
         }
-        try { watchdog = timeoutFn(function () { rel(); settle('reject', new Error('[timeout] 请求超时(' + GATE_TIMEOUT_MS + 'ms)，已释放调度槽')) }, GATE_TIMEOUT_MS) } catch (e) { /* ignore */ }
+        try { watchdog = timeoutFn(function () { settle('reject', new Error('[timeout] 请求超时(' + GATE_TIMEOUT_MS + 'ms)，等待中的上游请求仍占用调度槽')) }, GATE_TIMEOUT_MS) } catch (e) { /* ignore */ }
         try {
           const wait = lastStart + MIN_GAP_MS - Date.now()
           if (wait > 0) await delay(wait)

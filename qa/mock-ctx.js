@@ -41,10 +41,13 @@ export function makeCtx(opts = {}) {
     get(name) {
       if (name === 'shell') return opts.shell
       if (name === 'fs') return {
-        // 绝对路径（状态稳定目录）原样返回；相对路径按工作区根拼接
-        resolve: async (p) => (p && p[0] === '/') ? p : join(root, p),
-        readText: async (p) => { const f = files[p.split('/').pop()]; if (f === undefined) throw new Error('ENOENT'); return f },
-        writeText: async (p, t) => { files[p.split('/').pop()] = t },
+        // 绝对路径（状态稳定目录）原样返回；相对路径按工作区根拼接。
+        // 绝对判定兼容 Windows 盘符（C:\…）与 POSIX（/…）：mock fs 在 windows-latest 上
+        // 曾因 p[0]==='/' 判否把稳定目录拼到 root 下，反斜杠路径再经 split('/') 取不到
+        // basename，匿名 cookie 落盘复用四条断言全挂（CI run 40041139179 实证）
+        resolve: async (p) => /^([A-Za-z]:)?[\\/]/.test(String(p)) ? p : join(root, p),
+        readText: async (p) => { const f = files[String(p).split(/[\\/]/).pop()]; if (f === undefined) throw new Error('ENOENT'); return f },
+        writeText: async (p, t) => { files[String(p).split(/[\\/]/).pop()] = t },
       }
       if (name === 'sandboxPolicy') return { workspaceRoot: root }
       return undefined

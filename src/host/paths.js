@@ -17,7 +17,7 @@ export function pickCloudPid(data) {
     const c = cats[i]
     if (c && (c.name === '全部' || c.id === -1) && (c.pid || c.id)) return c.pid || c.id
   }
-  if (cats.length && (cats[0].pid || cats[0].id)) return cats[0].pid || cats[0].id
+  if (cats.length && cats[0] && (cats[0].pid || cats[0].id)) return cats[0].pid || cats[0].id
   const portfolios = data.portfolios || []
   const def = portfolios[0] || null
   return def ? (def.pid || def.id || def.portfolio_id || null) : null

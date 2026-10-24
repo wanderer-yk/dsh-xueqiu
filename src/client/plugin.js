@@ -530,7 +530,8 @@ export default {
       function removeWatch(symbol) {
         call('watchlist.remove', { symbol: symbol }).then(function (data) {
           setWatchlist((data && data.symbols) || [])
-          setQuotes(quotes.filter(function (q) { return q.symbol !== symbol }))
+          // 函数式更新：读闭包 quotes 是旧值，快速连删两只时第二响应会复活第一只已删行
+          setQuotes(function (qs) { return qs.filter(function (q) { return q.symbol !== symbol }) })
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
       return {
@@ -540,16 +541,20 @@ export default {
     }
 
     // 热榜/快讯域：热榜列表 + 市场切换（hotSeq 竞态守卫）+ 快讯时间轴与翻页。
+    // newsRef 是 news 的同步镜像：翻页回调里读闭包 news 是旧值（60s 轮询在翻页
+    // in-flight 期间落地会被旧值 concat 回滚），所有写点必须同时更新 ref 与 state。
     function useHotNewsData(opts) {
       const setErr = opts.setErr
       const [hot, setHot] = React.useState([])
       const [hotMarket, setHotMarket] = React.useState('cn')
-      // 竞态防护：热榜响应序号（旧响应到达时序号已过期则丢弃，防慢请求覆盖新结果）
+      // 竞态防护：热榜响应序号（旧响应到达时序号已过期则丢弃，防慢请求覆盖新结果）。
+      // 快讯翻页共用同一序号：翻页与轮询/切市场互斥，后落地者胜（"只认最后一次"）
       const hotSeq = React.useRef(0)
       // 轮询闭包读当前市场（interval 闭包不随状态更新，直接捕获 state 会拿到 stale 值）
       const hotMarketRef = React.useRef(hotMarket)
       hotMarketRef.current = hotMarket
       const [news, setNews] = React.useState([])
+      const newsRef = React.useRef([])   // news 镜像：供异步回调读最新列表（闭包 state 是旧值）
       const [newsMore, setNewsMore] = React.useState(false)   // 翻页加载中
       const [newsNoMore, setNewsNoMore] = React.useState(false) // 已到最旧
       function refreshContent() {
@@ -559,13 +564,16 @@ export default {
           call('hot', { market: market, size: 10 }),
           call('news', { count: 20 })
         ]).then(function (res) {
-          if (hotSeq.current !== my) return   // 期间用户切了市场/触发过手动刷新：丢弃旧响应
+          if (hotSeq.current !== my) return   // 期间用户切了市场/触发过手动刷新/翻页中：丢弃旧响应
           setHot((res[0] && res[0].list) || [])
-          setNews((res[1] && res[1].items) || [])
+          const items = (res[1] && res[1].items) || []
+          newsRef.current = items
+          setNews(items)
           setNewsMore(false)
           setNewsNoMore(false)
           setErr('')
         }).catch(function (e) {
+          if (hotSeq.current !== my) return   // 过期响应的失败不得覆盖新一轮的状态/错误
           setErr(String((e && e.message) || e))
         })
       }
@@ -581,18 +589,26 @@ export default {
           setErr(String((e && e.message) || e))
         })
       }
-      // 快讯翻页：max_id = 当前最旧一条 id，返回严格更早的记录
+      // 快讯翻页：max_id = 当前最旧一条 id，返回严格更早的记录。
+      // 参与序号：翻页 in-flight 期间轮询/切市场落地时，本次翻页结果作废（数据已被
+      // 重置，旧翻页续接只会回滚）；反之翻页落地也使在途轮询响应作废
       function loadMoreNews() {
-        if (newsMore || newsNoMore || !news.length) return
-        const maxId = news[news.length - 1].id
+        if (newsMore || newsNoMore || !newsRef.current.length) return
+        const maxId = newsRef.current[newsRef.current.length - 1].id
+        const my = ++hotSeq.current
         setNewsMore(true)
         call('news', { count: 20, max_id: maxId }).then(function (res) {
+          if (hotSeq.current !== my) { setNewsMore(false); return }   // 期间数据已重置：本次翻页作废
           const items = (res && res.items) || []
           const seen = {}
-          news.forEach(function (it) { seen[it.id] = true })
+          newsRef.current.forEach(function (it) { seen[it.id] = true })
           const fresh = items.filter(function (it) { return !seen[it.id] })
           if (!fresh.length) setNewsNoMore(true)
-          else setNews(news.concat(fresh).slice(-500))   // 翻页上限 500 条：防长翻页无上限累积（60s 轮询重置兜底外的第二道闸）
+          else {
+            const next = newsRef.current.concat(fresh).slice(-500)   // 翻页上限 500 条：防长翻页无上限累积
+            newsRef.current = next
+            setNews(next)
+          }
           setNewsMore(false)
         }).catch(function () {
           setNewsMore(false)

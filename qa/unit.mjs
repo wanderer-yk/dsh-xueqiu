@@ -175,6 +175,32 @@ console.log('== U1 调度与缓存 ==')
   ok(ups === 2, 'logout 清缓存（quote 上游=' + ups + '，期望 2）')
 }
 {
+  // 注销写盘失败回滚（v1.25.1）：saveLogin 透传写错误 → logout 回滚内存身份并报错，
+  // 磁盘旧 cookie 与内存保持一致（旧实现 saveLogin 吞错使回滚成为死代码，写失败时
+  // 内存已清、磁盘残留 cookie，重启后"已注销身份复活"）
+  const plugin = loadPluginForForm()
+  const ctx = makeCtx({ files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=ROLLBACK1; u=7' }) } })
+  let failWrites = false
+  const origGet = ctx.get.bind(ctx)
+  ctx.get = (name) => {
+    const svc = origGet(name)
+    if (name === 'fs' && failWrites && svc) return Object.assign({}, svc, { writeText: async () => { throw new Error('EIO: mock disk full') } })
+    return svc
+  }
+  const call = await pluginApi(plugin, ctx)
+  await call('watchlist.get', {})   // 触发 loadLogin 载入登录态
+  failWrites = true
+  const r = await call('login.logout', {})
+  ok(!r.ok && /注销未完全生效/.test(r.error), '写盘失败时 logout 报可读错误 [' + String(r.error || '').slice(0, 60) + ']')
+  const st = await call('login.status', {})
+  ok(st.ok && st.data.loggedIn === true, '回滚后内存身份保留（与磁盘一致，不复活也不丢身份）')
+  ok(ctx.__files['.xueqiu-login.json'].includes('ROLLBACK1'), '磁盘登录文件未被清空（写失败不动旧值）')
+  failWrites = false
+  const r2 = await call('login.logout', {})
+  ok(r2.ok && r2.data.loggedIn === false, '磁盘恢复后 logout 成功')
+  ok(!JSON.parse(ctx.__files['.xueqiu-login.json']).cookie, '成功注销后文件清空为 {}')
+}
+{
   // login.save 成功全链路：校验通过 → 登录态生效 + .bak 伴生文件生成 + 缓存失效
   const { call, shell, ctx } = await fresh([
     { match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1,"name":"全部"}]}}' },
@@ -404,11 +430,24 @@ console.log('== U7 缓存淘汰（F4）==')
 
 console.log('== U8 看门狗超时路径 ==')
 {
-  // curl 挂起 31s+：shell.run 永不返回，看门狗 30s 强制释放并报错。
-  // 用未决 Promise 模拟挂起；整体等待上限 35s。
-  const hungShell = { resolve: (s) => s, run: () => new Promise(() => {}) }
+  // curl 挂起 31s+：shell.run 永不返回。看门狗 30s 向调用方报错。
+  // 槽位语义（v1.25.1 修复并发不变式）：挂起请求诚实占槽、不再虚假释放——
+  // 旧实现超时即 rel() 会放行下一个 waiter，而"判死"的 curl 仍在飞，瞬时并发
+  // 突破上限 2；shell 层持续挂死时每 30s 泄漏一个永不结算的 curl（孤儿风暴）。
+  // 本用例断言：① 调用方 30s 收 [timeout]；② 并发 2 的另一槽仍可出数（单次
+  // 挂起不冻结管线）；③ 挂起槽位保持占用（running=1，修复前虚假归 0）。
+  let hung = true
+  const semiHungShell = {
+    resolve: (s) => s,
+    run: (spec) => {
+      const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || ''
+      if (hung && url.includes('batch/quote')) { hung = false; return new Promise(() => {}) }   // 首个数据请求挂死
+      const text = url.includes('batch/quote') ? quoteBody('SH600519', 42) : ''
+      return Promise.resolve({ exitCode: 0, stdout: { text }, stderr: { text: '' } })
+    },
+  }
   const plugin = loadPluginForForm()
-  const ctx = makeCtx({ shell: hungShell })
+  const ctx = makeCtx({ shell: semiHungShell })
   const call = await pluginApi(plugin, ctx)
   const t0 = Date.now()
   const r = await Promise.race([
@@ -416,12 +455,13 @@ console.log('== U8 看门狗超时路径 ==')
     new Promise((res) => setTimeout(() => res({ ok: false, error: 'TEST_TIMEOUT_35S' }), 35000)),
   ])
   const dt = Date.now() - t0
-  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= 28000 && dt < 34000, '看门狗 30s 超时强制释放 (' + dt + 'ms, ' + (r.error || '').slice(0, 40) + ')')
-  // 槽位释放后管线不冻结：再发一个能成功的请求
-  const okShell = scriptShell([{ match: 'batch/quote', body: quoteBody('SH600519', 42) }])
-  // 换不了 shell（闭包捕获）——用 debug 验证 waiters 归零即可
+  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= 28000 && dt < 34000, '看门狗 30s 超时向调用方报错 (' + dt + 'ms, ' + (r.error || '').slice(0, 40) + ')')
+  // 另一并发槽仍可出数：单次挂起只占 2 槽之一，管线不整体冻结
+  const r2 = await call('quote', { symbols: 'SZ300750' })
+  ok(r2.ok && r2.data && r2.data.list.length === 1, '另一并发槽仍可出数（单次挂起不冻结管线）')
+  // 挂起请求诚实占槽：running=1（修复前超时即虚假释放归 0，并发不变式被突破）
   const dbg = await call('debug')
-  ok(dbg.ok && dbg.data.running === 0, '超时后调度槽已释放 (running=' + dbg.data.running + ')')
+  ok(dbg.ok && dbg.data.running === 1, '挂起请求诚实占槽不再虚假释放 (running=' + dbg.data.running + ')')
 }
 
 console.log('== U6 RPC 分发与安全 ==')

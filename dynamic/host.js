@@ -86,6 +86,11 @@ function makeCache(opts) {
 // 看门狗只覆盖「一次 curl（spec 15s）+ 队列最小间隔」；重试链的重播种/退避在闸外
 // 进行（见 plugin.js getJSON.attemptChain），不受看门狗约束——链路总时长由客户端
 // 25s 超时兜底（src/client/transport.js）。
+// 看门狗语义（并发不变式）：超时只向调用方报错，不释放调度槽——槽位仅在 fn 真正
+// 结算后由 finally 释放。旧实现超时即 rel() 会提前放行下一个 waiter，而"判死"的
+// fn（curl 已发出）仍在飞：瞬时并发突破上限 2；shell 层持续挂死时每 30s 泄漏一个
+// 永不结算的 curl，形成无上限的孤儿风暴。代价是彻底挂死的 fn 会钉死槽位（诚实
+// 状态：running/waiters 经 debug RPC 可观测），排队中的请求由客户端 25s 超时报错。
 function makeScheduler(timeoutFn) {
   const MIN_GAP_MS = 100
   const MAX_CONCURRENCY = 2
@@ -123,7 +128,7 @@ function makeScheduler(timeoutFn) {
           if (fnName === 'resolve') resolve(arg)
           else reject(arg)
         }
-        try { watchdog = timeoutFn(function () { rel(); settle('reject', new Error('[timeout] 请求超时(' + GATE_TIMEOUT_MS + 'ms)，已释放调度槽')) }, GATE_TIMEOUT_MS) } catch (e) { /* ignore */ }
+        try { watchdog = timeoutFn(function () { settle('reject', new Error('[timeout] 请求超时(' + GATE_TIMEOUT_MS + 'ms)，等待中的上游请求仍占用调度槽')) }, GATE_TIMEOUT_MS) } catch (e) { /* ignore */ }
         try {
           const wait = lastStart + MIN_GAP_MS - Date.now()
           if (wait > 0) await delay(wait)
@@ -300,7 +305,7 @@ function pickCloudPid(data) {
     const c = cats[i]
     if (c && (c.name === '全部' || c.id === -1) && (c.pid || c.id)) return c.pid || c.id
   }
-  if (cats.length && (cats[0].pid || cats[0].id)) return cats[0].pid || cats[0].id
+  if (cats.length && cats[0] && (cats[0].pid || cats[0].id)) return cats[0].pid || cats[0].id
   const portfolios = data.portfolios || []
   const def = portfolios[0] || null
   return def ? (def.pid || def.id || def.portfolio_id || null) : null
@@ -777,11 +782,16 @@ return {
       await fs.writeText(target, text)
       try { await fs.writeText(await fs.resolve(base + '.bak', { cwd: root }), text) } catch (e) { dbgEvent('state-bak-fail', name) /* bak 尽力而为 */ }
       // 登录凭证收紧权限（尽力而为）：fs 无 chmod 原语，借 shell 执行；失败不阻塞（默认 0644 的威胁模型见 README）
+      // 主文件与 .bak 一并收紧——.bak 与主文件同内容，曾以 0644 落盘成权限缺口
       if (name === '.xueqiu-login.json') {
         try {
           const sh = getShell()
-          const pp = fs.processPath ? await fs.processPath(target) : target
-          if (sh && pp) await runShell(sh, sh.resolve({ command: "chmod 600 '" + String(pp).replace(/'/g, '') + "'", timeoutMs: 5000, stdoutMaxBytes: 1024 }))
+          const targets = [target]
+          try { targets.push(await fs.resolve(base + '.bak', { cwd: root })) } catch (e) { /* bak 未写成功时无可收紧对象 */ }
+          for (let i = 0; i < targets.length; i++) {
+            const pp = fs.processPath ? await fs.processPath(targets[i]) : targets[i]
+            if (sh && pp) await runShell(sh, sh.resolve({ command: "chmod 600 '" + String(pp).replace(/'/g, '') + "'", timeoutMs: 5000, stdoutMaxBytes: 1024 }))
+          }
         } catch (e) { /* 权限收紧失败：文件仍受家目录 0755 约束 */ }
       }
       return target
@@ -947,14 +957,14 @@ return {
     async function saveLogin() {
       // 走 stateWrite 而非直写：登录文件是三份状态里丢失代价最高的（需重新粘贴 Cookie），
       // 必须享受与 watchlist/ui 相同的 .bak 损坏兜底
+      // 写错误向上透传（不吞）：actLoginLogout 靠它触发回滚——旧实现吞错使回滚成为
+      // 死代码，写盘失败时内存已清、磁盘残留旧 cookie，重启后"已注销身份复活"。
       const fs = ctx.get('fs')
       const sp = ctx.get('sandboxPolicy')
       const root = sp && sp.workspaceRoot ? sp.workspaceRoot : null
       const target = await loginFilePath()
       if (!fs || !target) return
-      try {
-        await stateWrite('.xueqiu-login.json', JSON.stringify(login || {}), fs, root)
-      } catch (e) { /* 保持内存态 */ }
+      await stateWrite('.xueqiu-login.json', JSON.stringify(login || {}), fs, root)
     }
 
     async function fetchCloudWatchlist() {
@@ -1044,7 +1054,8 @@ return {
       login = { cookie: cookie, uid: uid, screenName: screenName, savedAt: Date.now() }
       cloudPid = null
       cache.clear()   // 身份切换：匿名期缓存的登录态专属数据（云端自选/财务字段）必须失效
-      await saveLogin()
+      // 登录写盘失败不阻断登录（会话内仍有效，仅重启后丢失）：记事件供 debug RPC 排查
+      try { await saveLogin() } catch (e) { dbgEvent('login-persist-fail', String((e && e.message) || e)) }
       // 登录成功即强制同步一次云端自选（云端为准镜像；失败不阻塞登录）
       let symbols = null
       try {
@@ -1057,12 +1068,17 @@ return {
     async function actLoginLogout() {
       // 顺序：先落盘 {} 再清内存。若先置 null，saveLogin 两次写盘完成前的毫秒窗内并发
       // loadLogin（login===null 永远重读文件）会把旧文件里的 cookie 读回内存——已注销身份复活
+      // 写盘失败（磁盘满/权限）时回滚内存身份并向用户报错：磁盘旧 cookie 与内存保持一致，
+      // 重启后不会"已注销又复活"（saveLogin 透传写错误，回滚路径自 v1.25.1 起真正可达）
       cache.clear()   // 缓存 key 不含登录维度：切换身份后旧数据（含 24h TTL 的财务）必须全量失效
       const prev = login
       login = null
       cloudPid = null
       revoked = true   // 注销哨兵：loadLogin 见此短路，杜绝读盘竞态复活
-      try { await saveLogin() } catch (e) { login = prev; revoked = false; throw e }
+      try { await saveLogin() } catch (e) {
+        login = prev; revoked = false
+        throw new Error('注销未完全生效（登录状态写盘失败: ' + String((e && e.message) || e) + '），请检查磁盘/权限后重试')
+      }
       revoked = false
       return { loggedIn: false }
     }
