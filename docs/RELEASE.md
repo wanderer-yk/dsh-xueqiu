@@ -13,14 +13,21 @@
 
 ## 三层防护（现状）
 
-1. **源码单一真源** — `dynamic/` 是唯一手写源，`src/` 由 `scripts/gen-static.py` 生成。
-   发布前 `--check` 校验无 drift。1.25.0 起动态/静态差异（样式注入与 RPC 传输）改为
-   client 源码内**运行时接缝**（`typeof styles` / `typeof host` 判定），生成器退化为
-   纯包装 + vendored KLineChart 注入，不再做任何文本替换（旧锚点替换要求每次改
-   `call()` 同步改生成器，锚点漂移即失败）。
+1. **源码单一真源** — `src/host/*.js` 与 `src/client/*.js`（真 ESM 模块）是唯一手写源，
+   `scripts/gen-static.py` 是迷你 bundler（拓扑排序 + 剥 import/export 拼接单作用域），
+   从同一批模块生成四个安装形态产物：`dynamic/host.js`、`dynamic/client.js`（函数体）、
+   `src/index.js`（单文件 ESM）、`src/client/index.js`（__ModuleLoader__ 工厂 + vendored
+   KLineChart）。发布前 `--check` 校验无 drift；bundler 同时强制模块约束（import 仅
+   相对单行具名 / 跨模块顶层不重名 / import 名存在性），违规即失败。
+   动态/静态差异（样式注入与 RPC 传输）由源码内**运行时接缝**（`typeof styles` /
+   `typeof host` 判定）处理，生成器不做语义文本替换。
    ```bash
-   npm run generate   # 改完 dynamic/ 后重新生成 src/
+   npm run generate   # 改完 src/{host,client}/*.js 后重新生成四个安装形态
    ```
+   模块化反转（2026-10）的动机：手写源成为真 ESM 后，qa 直接 import 直测
+   （`qa/cache.mjs`、`qa/client-pure.mjs` 等不再做标记区/花括号提取），编辑器跳转与
+   重构可用；`qa/unit.mjs --static` 把整套单测对静态形态再跑一遍，包装层回归
+   （v1.7.0 类「动态好、静态崩」）在离线阶段即被拦截。
 
 2. **静态冒烟关卡** — `scripts/static-smoke.sh` 在隔离 `DSH_HOME` 临时目录里
    走完整用户路径：`dsh plugin add` → `--dump-config` → 真实启动 → boot 清单 → bundle 格式

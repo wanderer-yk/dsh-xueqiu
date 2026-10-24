@@ -1,8 +1,9 @@
 // qa/client-pure.mjs — client 纯逻辑层单测（P1-B）。运行: node qa/client-pure.mjs
-// 从 dynamic/client.js 的 pure-helpers 标记区整段提取源码，new Function 求值直测。
-// 背景：2200 行 client 曾零单测（历史复发 bug 全在 client 侧）；标记区提取对源码
-// 格式不敏感（区别于 vol-units 按函数名花括号配对的旧法）。
-import { readFileSync } from 'node:fs'
+// 直接 import src/client/{pure,poll,ui-store}.js（模块化反转后手写源即真 ESM，
+// 标记区提取已退役）。背景：2200 行 client 曾零单测（历史复发 bug 全在 client 侧）。
+import * as pure from '../src/client/pure.js'
+import { makeIndexPoll } from '../src/client/poll.js'
+import { makeUiStore } from '../src/client/ui-store.js'
 
 let pass = 0, fail = 0
 function ok(cond, name, detail) {
@@ -10,17 +11,9 @@ function ok(cond, name, detail) {
   else { fail++; console.log('  ❌ ' + name + (detail ? '  >> ' + String(detail).slice(0, 160) : '')) }
 }
 
-// ---- 提取标记区 ----
-const src = readFileSync(new URL('../dynamic/client.js', import.meta.url), 'utf8')
-const BEGIN = '// ---- qa-extract-begin: pure-helpers ----'
-const END = '// ---- qa-extract-end: pure-helpers ----'
-const b = src.indexOf(BEGIN), e = src.indexOf(END)
-ok(b > 0 && e > b, 'pure-helpers 标记区存在')
-const region = src.slice(b + BEGIN.length, e)
+const api = { ...pure, makeIndexPoll, makeUiStore }
 const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,makeIndexPoll,makeUiStore'.split(',')
-let api
-try { api = new Function(region + '\nreturn {' + NAMES.join(',') + '}')() } catch (err) { ok(false, '标记区可求值', err); process.exit(1) }
-ok(NAMES.every((n) => typeof api[n] === 'function'), '标记区导出全部 21 个函数')
+ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 21 个函数')
 
 console.log('== 格式化 ==')
 ok(api.pad2(3) === '03' && api.pad2(12) === '12' && api.pad2(0) === '00', 'pad2 补零')

@@ -1,21 +1,14 @@
 // qa/cache.mjs — host 缓存工厂单测（P2：时钟接缝）。运行: node qa/cache.mjs
-// 从 dynamic/host.js 的 cache-factory 标记区提取 makeCache，注入假时钟直测
-// TTL 过期 / 过期懒清 / FIFO 淘汰 / 24h 清扫 / clear / in-flight。
+// 直接 import src/host/cache.js（模块化反转后手写源即真 ESM，标记区提取已退役），
+// 注入假时钟直测 TTL 过期 / 过期懒清 / FIFO 淘汰 / 24h 清扫 / clear / in-flight。
 // 背景：旧实现 Date.now() 散落，unit.mjs 自认"伪造时间不好做"——TTL 过期路径零覆盖。
-import { readFileSync } from 'node:fs'
+import { makeCache } from '../src/host/cache.js'
 
 let pass = 0, fail = 0
 function ok(cond, name, detail) {
   if (cond) { pass++; console.log('  ✅ ' + name) }
   else { fail++; console.log('  ❌ ' + name + (detail ? '  >> ' + String(detail).slice(0, 160) : '')) }
 }
-
-const src = readFileSync(new URL('../dynamic/host.js', import.meta.url), 'utf8')
-const BEGIN = '// ---- qa-extract-begin: cache-factory ----'
-const END = '// ---- qa-extract-end: cache-factory ----'
-const b = src.indexOf(BEGIN), e = src.indexOf(END)
-ok(b > 0 && e > b, 'cache-factory 标记区存在')
-const makeCache = new Function(src.slice(b + BEGIN.length, e) + '\nreturn makeCache')()
 
 console.log('== TTL 命中/过期（注入时钟）==')
 {

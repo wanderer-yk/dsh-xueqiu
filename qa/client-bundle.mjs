@@ -64,14 +64,10 @@ console.log('== 生成物加载（静态环境：无 host / 无 styles）==')
   delete globalThis.styles
 }
 
-console.log('== 传输接缝路由（提取 call()，三环境）==')
+console.log('== 传输接缝路由（直接 import src/client/transport.js，三环境）==')
 {
-  const src = readFileSync(new URL('../dynamic/client.js', import.meta.url), 'utf8')
-  const BEGIN = '// ---- qa-extract-begin: transport-call ----'
-  const END = '// ---- qa-extract-end: transport-call ----'
-  const b = src.indexOf(BEGIN), e = src.indexOf(END)
-  ok(b > 0 && e > b, 'transport-call 标记区存在')
-  const call = new Function(src.slice(b + BEGIN.length, e) + '\nreturn call')()
+  const call = (await import('../src/client/transport.js')).call
+  ok(typeof call === 'function', 'transport 模块直测导入可用')
 
   // a. 动态门面对象 → host.call 分支
   const dynCalls = []

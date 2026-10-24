@@ -1,29 +1,17 @@
 // 成交量单位回归（v1.22.13）：雪球 volume 字段全市场均为「股」（实证 amount/volume≈price）。
 // A股按 1手=100股 换算显示、港/美以股计；host 侧 kline 周期白名单防静默空数据。离线运行。
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
 import { loadPlugin, makeCtx } from './mock-ctx.js'
+import { fmtVol } from '../src/client/pure.js'
 
-const here = dirname(fileURLToPath(import.meta.url))
 let pass = 0, fail = 0
 function ok(cond, name, detail) {
   if (cond) { pass++; console.log('  ✅ ' + name) }
   else { fail++; console.log('  ❌ ' + name + (detail ? '  >> ' + detail : '')) }
 }
 
-// ---- 1. 从 client.js 源码中提取 fmtVol（花括号配对），new Function 实测 ----
+// ---- 1. 直接 import src/client/pure.js 的 fmtVol（模块化反转后无需花括号配对提取） ----
 console.log('== fmtVol 市场感知 ==')
-const src = readFileSync(join(here, '../dynamic/client.js'), 'utf8')
-const start = src.indexOf('function fmtVol(')
-ok(start > 0, 'client.js 中找到 fmtVol 定义')
-let depth = 0, end = -1
-for (let i = src.indexOf('{', start); i < src.length; i++) {
-  if (src[i] === '{') depth++
-  else if (src[i] === '}') { depth--; if (depth === 0) { end = i + 1; break } }
-}
-const fmtVol = new Function('return (' + src.slice(start, end) + ')')()
-ok(typeof fmtVol === 'function', 'fmtVol 可独立求值')
+ok(typeof fmtVol === 'function', 'fmtVol 模块直测导入可用')
 
 // A股：股 → 手（÷100）。茅台 1450472 股 = 14504.72 手 = 1.45万手
 ok(fmtVol(1450472, 'SH600519') === '1.45万手', 'A股 日量 145万股 → 1.45万手', fmtVol(1450472, 'SH600519'))

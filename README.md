@@ -154,15 +154,22 @@ finance     财务指标          2 ms
 
 ```
 dsh-xueqiu/
-├── src/
-│   ├── index.js          # Host 插件（curl 数据层 + connection RPC）
-│   └── client/index.js   # Client 插件（嵌入式面板 + 常驻行情区域 UI）
+├── src/                     # ✍️ 手写真源（真 ESM 模块，qa 直接 import 直测）
+│   ├── host/                #   Host：plugin.js 入口 + util/cache/scheduler/classify/normalize/jwt/paths
+│   └── client/              #   Client：plugin.js 入口 + pure/transport/css/poll/ui-store/parse/chart-styles
+├── src/index.js             # ⚙️ 生成：静态安装形态（单文件 ESM）
+├── src/client/index.js      # ⚙️ 生成：静态 bundle（__ModuleLoader__ 工厂 + vendored KLineChart）
 ├── dynamic/
-│   ├── host.js           # 动态插件版 Host（已实测）
-│   └── client.js         # 动态插件版 Client（已实测）
-├── package.json          # bundle 声明（dsh.bundle / dsh.client）
-└── cordis.patch.yml      # bundle 层插入
+│   ├── host.js              # ⚙️ 生成：动态插件形态（函数体）
+│   └── client.js            # ⚙️ 生成：动态插件形态（函数体）
+├── scripts/gen-static.py    # 迷你 bundler：src/ 模块 → 四个安装形态产物 + drift 校验
+├── package.json             # bundle 声明（dsh.bundle / dsh.client）
+└── cordis.patch.yml         # bundle 层插入
 ```
+
+单一真源在 `src/{host,client}/*.js`：改完跑 `npm run generate` 重新生成四个安装形态，
+`npm run check:fast` 会校验无 drift。整套离线单测以两种形态各跑一遍
+（`node qa/unit.mjs` 动态 / `--static` 静态），防止「动态好、静态崩」的包装层回归。
 
 ## ❓ FAQ
 

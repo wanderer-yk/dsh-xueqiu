@@ -27,6 +27,7 @@ jobs:
       - name: Offline unit tests (mock shell, no network)
         run: |
           node qa/unit.mjs
+          node qa/unit.mjs --static
           node qa/cookie.mjs
           node qa/edge.mjs
           node qa/regress-v1228.mjs
@@ -61,7 +62,7 @@ jobs:
         run: node qa/contract.mjs
         env:
           XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
-      - name: Live API test (51 assertions)
+      - name: Live API test (53 assertions)
         run: node qa/live.mjs
 
   # Windows 支持：DSH win32 层 shell 为 PowerShell。curl.exe 显式调用绕开 PS 5.1 的
@@ -82,6 +83,7 @@ jobs:
       - name: Offline unit tests (mock shell, no network)
         run: |
           node qa/unit.mjs
+          node qa/unit.mjs --static
           node qa/cookie.mjs
           node qa/edge.mjs
           node qa/regress-v1228.mjs

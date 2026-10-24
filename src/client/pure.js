@@ -1,0 +1,134 @@
+// src/client/pure.js — 纯逻辑层：格式化 / 交易时段 / 视口与可见性 / K线行归一。
+// 不触碰 React/host/call 等运行时符号；qa/client-pure.mjs 直接 import 直测
+// （历史：2200 行单文件 client 曾零单测——评审认定 client 侧测试真空是最大 QA 缺口，
+// 先以标记区提取过渡，模块化反转后退役为直接导入）。
+export function pad2(n) { return n < 10 ? '0' + n : String(n) }
+
+export function fmt(v, d) {
+  if (v === null || v === undefined || v === '') return '--'
+  const n = Number(v)
+  if (!isFinite(n)) return '--'
+  const digits = (d === undefined) ? 2 : d
+  return n.toFixed(digits)
+}
+
+export function fmtPct(v) {
+  if (v === null || v === undefined) return '--'
+  const n = Number(v)
+  if (!isFinite(n)) return '--'
+  return (n >= 0 ? '+' : '') + n.toFixed(2) + '%'
+}
+
+export function fmtBig(v) {
+  if (v === null || v === undefined) return '--'
+  const n = Number(v)
+  if (!isFinite(n)) return '--'
+  if (Math.abs(n) >= 1e8) return (n / 1e8).toFixed(2) + '亿'
+  if (Math.abs(n) >= 1e4) return (n / 1e4).toFixed(2) + '万'
+  return String(n)
+}
+
+// 雪球 volume 字段全市场均为「股」（实证：amount/volume ≈ price，含A股/港/美/ETF/指数，
+// quote/kline/minute 三接口一致）。A股口径按 1手=100股 换算显示；港/美直接以股计。
+export function fmtVol(v, symbol) {
+  if (v === null || v === undefined) return '--'
+  const n = Number(v)
+  if (!isFinite(n)) return '--'
+  const cn = /^(SH|SZ|BJ)/i.test(String(symbol || ''))
+  const lots = cn ? n / 100 : n
+  const unit = cn ? '手' : '股'
+  if (lots >= 1e8) return (lots / 1e8).toFixed(2) + '亿' + unit
+  if (lots >= 1e4) return (lots / 1e4).toFixed(2) + '万' + unit
+  return (cn ? String(Math.round(lots)) : String(lots)) + unit
+}
+
+export function fmtTime(ts) {
+  if (!ts) return ''
+  // 兼容毫秒数字与可解析字符串（NewsTab created_at 两形态）；无效输入显示 '--' 而非 NaN:NaN:NaN
+  const d = new Date(typeof ts === 'number' ? ts : /^\d+$/.test(String(ts)) ? Number(ts) : Date.parse(ts))
+  if (isNaN(d.getTime())) return '--:--:--'
+  return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds())
+}
+
+// fmtFullDay 曾与 fmtDay 逐字节相同（评审发现的重复定义），已合并
+export function fmtDay(ts) {
+  if (!ts) return ''
+  const d = new Date(Number(ts))
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
+}
+
+export function colorOf(pct) {
+  if (pct === null || pct === undefined) return 'xq-flat'
+  const n = Number(pct)
+  if (n > 0) return 'xq-up'
+  if (n < 0) return 'xq-down'
+  return 'xq-flat'
+}
+
+export function upColor(up) { return up ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-success-primary)' }
+
+export function viewport() {
+  try { if (typeof window !== 'undefined' && window.innerWidth) return { w: window.innerWidth, h: window.innerHeight } } catch (e) { /* ignore */ }
+  try { if (typeof document !== 'undefined' && document.documentElement && document.documentElement.clientWidth) return { w: document.documentElement.clientWidth, h: document.documentElement.clientHeight } } catch (e) { /* ignore */ }
+  return null
+}
+
+export function pageHidden() {
+  try { return typeof document !== 'undefined' && document.hidden } catch (e) { return false }
+}
+
+// 交易时段：本地 Intl 时区判定（不含节假日，仅供参考）
+// segs: [[开盘分,收盘分],...]；lunch: [午休起,午休止]（可选）；nowDate 可注入（测试确定性）
+export function sessionState(tz, segs, lunch, nowDate) {
+  try {
+    var now = nowDate || new Date()
+    var f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' })
+    var p = {}
+    f.formatToParts(now).forEach(function (x) { p[x.type] = x.value })
+    if (p.weekday === 'Sat' || p.weekday === 'Sun') return '休市'
+    var h = parseInt(p.hour, 10) % 24
+    var cur = h * 60 + parseInt(p.minute, 10)
+    var inSess = segs.some(function (s) { return cur >= s[0] && cur < s[1] })
+    if (inSess) return '盘中'
+    if (lunch && cur >= lunch[0] && cur < lunch[1]) return '午休'
+    return cur < segs[0][0] ? '盘前' : '休市'
+  } catch (e) { return '' }
+}
+
+export function aSession(nowDate) { return sessionState('Asia/Shanghai', [[570, 690], [780, 900]], [690, 780], nowDate) }
+
+export function hkSession(nowDate) { return sessionState('Asia/Hong_Kong', [[570, 720], [780, 960]], [720, 780], nowDate) }
+
+export function usSession(nowDate) { return sessionState('America/New_York', [[570, 960]], null, nowDate) }
+
+export function sessionsText(nowDate) {
+  var a = aSession(nowDate), hk = hkSession(nowDate), us = usSession(nowDate)
+  if (!a && !hk && !us) return ''
+  return [a && 'A股' + a, hk && '港股' + hk, us && '美股' + us].filter(Boolean).join(' · ')
+}
+
+// 按标的代码判所属市场是否开市：SH/SZ/BJ → A股真实 status；4-5 位纯数字 → 港股；其余 → 美股。
+// 港美股无共享状态源退回时区推算（假日空转可接受：数据不变，仅多几个被 TTL 吞掉的请求）。
+export function sessionOpenFor(symbol, aOpenRef, nowDate) {
+  if (/^(SH|SZ|BJ)/.test(symbol)) return !!(aOpenRef && aOpenRef.current)
+  if (/^[0-9]{4,5}$/.test(symbol)) return hkSession(nowDate) === '盘中'
+  return usSession(nowDate) === '盘中'
+}
+
+// K线行归一化：面板行为 {timestamp(ms),open,high,low,close,volume}；卡片行为 {time(ISO),...} → 补 timestamp
+export function klcNormRows(rows) {
+  return (rows || []).map(function (r) {
+    if (r.timestamp) return r
+    const t = r.time ? Date.parse(r.time) : NaN
+    return Object.assign({}, r, { timestamp: isNaN(t) ? 0 : t })
+  }).filter(function (r) { return r.timestamp > 0 })
+}
+
+export function klcPrecision(rows, hint) {
+  if (hint != null) return hint
+  try {
+    const s = String(rows.length ? rows[rows.length - 1].close : '')
+    const d = (s.split('.')[1] || '').length
+    return Math.max(0, Math.min(4, d || 2))
+  } catch (e) { return 2 }
+}

@@ -1,5 +1,11 @@
-// 离线单测：mock shell，不发真实网络请求。运行: node qa/unit.mjs
-import { loadPlugin, makeCtx, pluginApi } from './mock-ctx.js'
+// 离线单测：mock shell，不发真实网络请求。运行: node qa/unit.mjs（动态形态）
+// 或 node qa/unit.mjs --static（静态安装形态 src/index.js——两形态同一批断言，
+// 防「动态好、静态崩」的 v1.7.0 类回归）。
+import { loadPlugin, loadStaticPluginLoader, makeCtx, pluginApi } from './mock-ctx.js'
+
+const FORM = process.argv.includes('--static') ? 'static' : 'dynamic'
+const loadPluginForForm = FORM === 'static' ? await loadStaticPluginLoader() : loadPlugin
+console.log('== 形态: ' + FORM + ' ==')
 
 let pass = 0, fail = 0
 function ok(cond, name) { if (cond) { pass++; console.log('  ✅ ' + name) } else { fail++; console.log('  ❌ ' + name) } }
@@ -36,7 +42,7 @@ const WLSJ = (syms) => JSON.stringify({ symbols: syms, lastSyncAt: 0 })
 const quoteBody = (sym, cur) => JSON.stringify({ error_code: 0, data: { items: [{ market: { status_id: 1 }, quote: { symbol: sym, name: 'T', current: cur, percent: 1 } }] } })
 
 async function fresh(scripts, files) {
-  const plugin = loadPlugin()
+  const plugin = loadPluginForForm()
   const shell = scripts ? scriptShell(scripts) : undefined
   const ctx = makeCtx({ shell, files })
   const call = await pluginApi(plugin, ctx)
@@ -107,6 +113,20 @@ console.log('== U1 调度与缓存 ==')
   const r = await call('quote', { symbols: 'SH600519' })
   ok(r.ok && r.data.list[0].current === 9, 'WAF 挑战页自动重播种并重试成功')
   ok(shell.calls.filter((c) => (c.cmd || '').includes('xueqiu.com/hq')).length >= 1, 'WAF 触发了 cookie 重播种')
+}
+{
+  // 重试编排出闸（P1）：waf 退避/重播种在调度闸外进行——链路进行中调度槽应为空闲。
+  // 旧实现整条重试链占着 gate 槽跑（重播种期间 running 恒 1，并发槽被白占，
+  // 且最坏 ~50s 撞穿 30s 看门狗把自愈链报成 [timeout]）。
+  // mock 数据请求即时返回 waf 页 → 链路进入 500ms 退避窗口；t=200ms 时 debug 观测。
+  const { call } = await fresh([{ match: 'batch/quote', body: () => '<!DOCTYPE html><html>waf</html>' }])
+  const inflight = call('quote', { symbols: 'SH600519' })   // 不 await：链路进行中观测
+  await new Promise((r) => setTimeout(r, 200))               // 落入 waf 500ms 退避窗（mock curl 即时完成）
+  const dbg = await call('debug', {})
+  ok(dbg.ok && dbg.data.running === 0 && dbg.data.waiters === 0,
+    'waf 退避/重播种期间调度槽已释放 (running=' + dbg.data.running + ', waiters=' + dbg.data.waiters + ')')
+  const r2 = await inflight
+  ok(!r2.ok && /\[waf\]/.test(r2.error), '退避后重试仍 waf → 首轮外不再重播种，按 [waf] 报错')
 }
 {
   // cookie 不进 argv：登录态请求的命令行不含 cookie 值，且使用 -H @- + spec.stdin
@@ -359,7 +379,7 @@ console.log('== U7 缓存淘汰（F4）==')
   const scripts = []
   for (let i = 0; i < 230; i++) scripts.push({ match: 'sym' + i + '&', body: quoteBody('X' + i, i) })
   scripts.push({ match: 'symbol=', body: () => quoteBody('X' + (scripts.n = (scripts.n || 0)), 1) })
-  const plugin = loadPlugin()
+  const plugin = loadPluginForForm()
   const shell = scriptShell(scripts.map((s) => ({ ...s, match: 'batch/quote' })))
   // 不同 symbol 集合产生不同 URL key
   const shell2 = { resolve: (s) => s, run: async (spec) => {
@@ -387,7 +407,7 @@ console.log('== U8 看门狗超时路径 ==')
   // curl 挂起 31s+：shell.run 永不返回，看门狗 30s 强制释放并报错。
   // 用未决 Promise 模拟挂起；整体等待上限 35s。
   const hungShell = { resolve: (s) => s, run: () => new Promise(() => {}) }
-  const plugin = loadPlugin()
+  const plugin = loadPluginForForm()
   const ctx = makeCtx({ shell: hungShell })
   const call = await pluginApi(plugin, ctx)
   const t0 = Date.now()

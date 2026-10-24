@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
-"""从 dynamic/ 生成静态安装形态 src/，并校验无 drift。
+"""从 src/ 手写 ESM 模块生成四个安装形态产物，并校验无 drift。
 
-单一真源约定：
-  - dynamic/host.js、dynamic/client.js 是唯一手写源（函数体形式）。
-  - src/index.js     = dynamic/host.js 包上 `export default {...}`
-  - src/client/index.js = dynamic/client.js 包上 __ModuleLoader__ CJS 工厂 + 注入
-    vendored KLineChart UMD。
+单一真源约定（2026-10 模块化反转起）：
+  - src/host/*.js 与 src/client/*.js 是唯一手写源（真 ESM，qa/ 可直接 import 直测）。
+  - 入口：src/host/plugin.js、src/client/plugin.js（各含且仅含一个 export default {...}）。
+  - 生成物（全部带 GENERATED 头，勿手改）：
+      dynamic/host.js      函数体形态（return {...}）—— 动态插件安装 + qa 离线默认形态
+      dynamic/client.js    函数体形态 —— 动态插件 client
+      src/index.js         单文件 ESM（export default {...}）—— npm/bundle 静态安装
+      src/client/index.js  __ModuleLoader__ CJS 工厂 + vendored KLineChart —— 静态 client bundle
 
-P1-A 起 gen-static 不再做任何文本替换：动态/静态的差异（styles.insert 与 host.call
-传输层）已改为 client 源码内的运行时接缝（typeof styles / typeof host 判定），
-本脚本退化为「纯包装 + KLC 注入 + drift 校验」。旧方案的 DYNAMIC_CALL/STATIC_CALL
-整函数文本替换要求每次改 call() 同步改本脚本，锚点漂移即失败——运行时接缝消除了
-这一整类维护负担（代价仅是静态 bundle 多带一个死分支，体积可忽略）。
+  本脚本是约百行的迷你 bundler：解析单行具名 import（仅 './x.js' 相对形式），拓扑
+  排序后剥去 import/export 拼接为单作用域。约束（违反即 die，防患于未然）：
+    - import 必须单行具名、仅相对路径——client 的 React/host/styles、host 的运行时
+      全局由加载环境注入，不可 import（裸包名一律报错）
+    - export 仅限 function/const/let/class；export default 仅入口一份
+    - 跨模块顶层重名声明报错（拼接后共享同一作用域）
+    - import 的名字必须在依赖模块中真实声明（拼写错误当场暴露）
+  动态/静态的行为差异（样式注入与 RPC 传输）仍由源码内运行时接缝处理
+  （typeof styles / typeof host），本脚本不做任何语义文本替换。
 
 用法：
   python3 scripts/gen-static.py          # 生成并校验（drift 时退出码 1，先重写文件）
   python3 scripts/gen-static.py --check  # 只校验，不写文件（CI 用）
 """
-import sys, pathlib
+import re, sys, pathlib
 
 root = pathlib.Path(__file__).resolve().parent.parent
 check_only = '--check' in sys.argv
@@ -26,32 +33,110 @@ def die(msg):
     print('GEN-STATIC FAIL:', msg)
     sys.exit(1)
 
-host_body = (root / 'dynamic/host.js').read_text(encoding='utf-8').strip()
-client_body = (root / 'dynamic/client.js').read_text(encoding='utf-8').strip()
+IMPORT_RE = re.compile(r"^import \{([^}]+)\} from '\./([A-Za-z0-9_\-]+)\.js'\s*$")
+DECL_RE = re.compile(r"^(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)")
 
-if not host_body.startswith('return {'):
-    die('dynamic/host.js 必须以 "return {" 开头（函数体形式）')
-if not client_body.startswith('return {'):
-    die('dynamic/client.js 必须以 "return {" 开头（函数体形式）')
+HOST_ENTRY = root / 'src/host/plugin.js'
+CLIENT_ENTRY = root / 'src/client/plugin.js'
 
-# ---- host: export default 包装（函数体顶层 return 换成 export default）----
-# 注意：不注入任何宿主包 import —— file: 安装不会安装 peer 依赖，顶层 import
-# 会直接 ERR_MODULE_NOT_FOUND 崩掉宿主。
-host_static = 'export default {' + host_body[len('return {'):] + '\n'
+class Module:
+    def __init__(self, path):
+        self.path = path
+        self.stem = path.stem
+        self.deps = {}     # dep stem -> [imported names]
+        body = []
+        for ln in path.read_text(encoding='utf-8').split('\n'):
+            m = IMPORT_RE.match(ln)
+            if m:
+                names = [n.strip().split(' as ')[-1].strip() for n in m.group(1).split(',') if n.strip()]
+                self.deps[m.group(2)] = names
+                continue
+            if ln.startswith('import '):
+                die(f'{self.stem}.js: 不支持的 import（须单行具名 + ./相对路径）: {ln[:90]}')
+            body.append(ln)
+        text = '\n'.join(body)
+        text = re.sub(r'^export (async function|function|const|let|class)\b', r'\1', text, flags=re.M)
+        self.text = text
+        self.default_lines = len(re.findall(r'^export default \{$', text, flags=re.M))
+        for ln in text.split('\n'):
+            if ln.startswith('export ') and ln != 'export default {':
+                die(f'{self.stem}.js: 不支持的 export 形式: {ln[:90]}')
+        self.names = [m.group(1) for m in (DECL_RE.match(ln) for ln in text.split('\n')) if m]
 
-# ---- client: 接缝自检（静态形态依赖的两个运行时判定必须在源码里）----
-if 'typeof styles' not in client_body:
-    die('dynamic/client.js 缺少 styles 运行时接缝（typeof styles）—— 接缝被移除了吗？')
-if "typeof host !== 'undefined'" not in client_body:
-    die('dynamic/client.js 缺少 host 传输接缝（typeof host）—— 接缝被移除了吗？')
-if '/xq-rpc' not in client_body:
-    die('dynamic/client.js 缺少静态传输目标 /xq-rpc —— fetch 分支被移除了吗？')
-# 函数体顶层 return {...} → exports.default = {...}（loader 取 exports.default ?? exports）
-c = 'exports.default = {' + client_body[len('return {'):]
+def bundle(entry):
+    """返回 (deps_text, entry_text)：拓扑序依赖体 + 入口体（含 export default 行）。"""
+    if not entry.exists():
+        die(f'入口缺失: {entry}')
+    parsed, order, state = {}, [], {}
+    def visit(stem, path):
+        st = state.get(stem)
+        if st == 'done':
+            return
+        if st == 'visiting':
+            die(f'循环依赖: {stem}')
+        state[stem] = 'visiting'
+        mod = Module(path)
+        for dep, names in mod.deps.items():
+            dep_path = entry.parent / (dep + '.js')
+            if not dep_path.exists():
+                die(f'{mod.stem}.js: 依赖缺失 ./{dep}.js')
+            visit(dep, dep_path)
+            for n in names:
+                if n not in parsed[dep].names:
+                    die(f'{mod.stem}.js import 了 {dep}.js 中不存在的导出: {n}')
+        state[stem] = 'done'
+        order.append(stem)
+        parsed[stem] = mod
+    visit(entry.stem, entry)
+    if parsed[entry.stem].default_lines != 1:
+        die(f'{entry.stem}.js: 入口必须恰好一个 "export default {{"')
+    for stem in order[:-1]:
+        if parsed[stem].default_lines:
+            die(f'{stem}.js: export default 仅入口可用')
+    seen = {}
+    for stem in order:
+        for n in parsed[stem].names:
+            if n in seen:
+                die(f'跨模块顶层重名: {n}（{seen[n]}.js 与 {stem}.js）——拼接后共享作用域')
+            seen[n] = stem
+    deps_text = '\n\n'.join(parsed[stem].text.strip('\n') for stem in order[:-1])
+    entry_text = parsed[entry.stem].text.strip('\n')
+    return deps_text, entry_text
 
-# ---- vendored KLineChart UMD（Apache-2.0）----
-# 注入 factory 头部：遮蔽 module/exports/define 使 UMD 走 global 分支挂 window.klinecharts。
-# 升级方法：npm pack klinecharts && tar xzf && cp package/dist/umd/klinecharts.min.js assets/
+def swap_default(entry_text, repl, what):
+    if entry_text.count('export default {') != 1:
+        die(f'{what}: 入口 default 行异常')
+    return entry_text.replace('export default {', repl, 1)
+
+GEN_NOTE = 'GENERATED by scripts/gen-static.py —— 勿手改；改 src/{host,client}/*.js 后运行 `npm run generate` 重新生成。'
+
+# ---- host 两形态 ----
+host_deps, host_entry = bundle(HOST_ENTRY)
+dynamic_host = (
+    '// ' + GEN_NOTE + '\n'
+    '// 动态插件形态：函数体（return {...}），由 DSH 动态插件加载器在闭包内求值。\n'
+    + (host_deps + '\n\n' if host_deps else '')
+    + swap_default(host_entry, 'return {', 'host') + '\n'
+)
+static_host = (
+    '// ' + GEN_NOTE + '\n'
+    '// 静态安装形态：单文件 ESM（`dsh plugin add` / bundle 层直接 import），与 dynamic/ 同源。\n'
+    + (host_deps + '\n\n' if host_deps else '')
+    + host_entry + '\n'
+)
+
+# ---- client 两形态 ----
+client_deps, client_entry = bundle(CLIENT_ENTRY)
+dynamic_client = (
+    '// ' + GEN_NOTE + '\n'
+    '// 动态插件形态：函数体（return {...}），React/host/styles 由加载器闭包注入。\n'
+    + (client_deps + '\n\n' if client_deps else '')
+    + swap_default(client_entry, 'return {', 'client') + '\n'
+)
+
+# vendored KLineChart UMD（Apache-2.0）：注入静态工厂头部，遮蔽 module/exports/define
+# 使 UMD 走 global 分支挂 window.klinecharts。升级：npm pack klinecharts && tar xzf
+# && cp package/dist/umd/klinecharts.min.js assets/
 klc_src = (root / 'assets' / 'klinecharts.min.js').read_text(encoding='utf-8').strip()
 klc_inject = (
     '    // vendored KLineChart v10 UMD（assets/klinecharts.min.js，Apache-2.0，升级见 gen-static.py 注释）\n'
@@ -60,33 +145,43 @@ klc_inject = (
     + klc_src + '\n'
     '    }).call(typeof window !== "undefined" ? window : this)\n\n'
 )
+static_client = (
+    '// ' + GEN_NOTE + '\n'
+    '// 静态 bundle 形态：classic script 注册到 __ModuleLoader__，factory 为 CJS 形式；\n'
+    '// React 经 require 注入，KLineChart UMD 挂 window.klinecharts。\n'
+    '// 动态/静态差异（样式注入与 RPC 传输）由源码内运行时接缝处理，本文件不做文本替换。\n'
+    "window.__ModuleLoader__.load({\n"
+    "  id: 'dsh-xueqiu',\n"
+    "  factory: function (require) {\n"
+    "    var module = { exports: {} }\n"
+    "    var exports = module.exports\n"
+    "    const React = require('react')\n"
+    '\n'
+    + klc_inject
+    + (client_deps + '\n\n' if client_deps else '')
+    + swap_default(client_entry, 'exports.default = {', 'client-static') + '\n'
+    + '    return module.exports\n'
+    '  }\n'
+    '})\n'
+)
 
-client_static = '''// 由 scripts/gen-static.py 从 dynamic/client.js 生成 —— 勿手改；改 dynamic/ 后重新生成。
-// 静态 bundle 格式：classic script 注册到 __ModuleLoader__，factory 为 CJS 形式。
-// 动态/静态差异（样式注入与 RPC 传输）由源码内运行时接缝处理，本文件不做文本替换。
-window.__ModuleLoader__.load({
-  id: 'dsh-xueqiu',
-  factory: function (require) {
-    var module = { exports: {} }
-    var exports = module.exports
-    const React = require('react')
-
-''' + klc_inject + c + '''
-    return module.exports
-  }
-})
-'''
+# ---- 传输/样式接缝自检：接缝若被误删，动态/静态必有一侧静默坏掉 ----
+for needle in ('typeof styles', "typeof host !== 'undefined'", '/xq-rpc', "require('react')"):
+    if needle not in static_client:
+        die(f'client 静态 bundle 缺少接缝/注入: {needle}')
 
 targets = {
-    root / 'src/index.js': host_static,
-    root / 'src/client/index.js': client_static,
+    root / 'dynamic/host.js': dynamic_host,
+    root / 'src/index.js': static_host,
+    root / 'dynamic/client.js': dynamic_client,
+    root / 'src/client/index.js': static_client,
 }
 
 drift = []
 for path, content in targets.items():
     old = path.read_text(encoding='utf-8') if path.exists() else None
     if old != content:
-        drift.append(path.name)
+        drift.append(str(path.relative_to(root)))
         if not check_only:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding='utf-8')
@@ -94,7 +189,7 @@ for path, content in targets.items():
 
 if drift:
     if check_only:
-        die('src/ 与 dynamic/ 不同步: ' + ', '.join(drift) + ' — 运行 python3 scripts/gen-static.py')
+        die('生成物与 src/ 模块不同步: ' + ', '.join(drift) + ' — 运行 python3 scripts/gen-static.py')
     print('OK (已重新生成: ' + ', '.join(drift) + ')')
 else:
-    print('OK: src/ 与 dynamic/ 完全同步')
+    print('OK: 四个生成物与 src/ 模块完全同步')
