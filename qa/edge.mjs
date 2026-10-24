@@ -214,13 +214,14 @@ async function expectStructured(group, name, p, opts = {}) {
   const r = await expectStructured('API异常', 'cookie_expired 后重试成功', call('quote', { symbols: 'SH600519' }), { timeoutMs: 25000 })
   if (r) record('API异常', '400016 重试后拿到数据', r.ok === true && r.data && r.data.list && r.data.list.length === 1, JSON.stringify(r).slice(0, 120))
 }
-// g) 挂起（shell.run 永不返回）→ 30s 看门狗
+// g) 挂起（shell.run 永不返回，种子与数据全部挂死）→ 闸外预播种的 race 看门狗 20s 兜底。
+//    （闸内单次 curl 挂死的 30s 看门狗由 unit.mjs U8 覆盖：种子正常、仅数据请求挂死）
 {
   const sh = fakeShell(() => ({ __hang: true }))
   const { call } = makePlugin({ shell: sh })
   const t0 = Date.now()
-  const r = await expectStructured('API异常', '挂起请求 → 30s 看门狗', call('quote', { symbols: 'SH600519' }), { timeoutMs: 40000 })
-  record('API异常', '看门狗 ~30s 触发', r && /\[timeout\]/.test(r.error || '') && Date.now() - t0 >= 29000, 'error=' + (r && r.error) + ' 耗时=' + (Date.now() - t0) + 'ms')
+  const r = await expectStructured('API异常', '挂起 shell → 预播种 race 看门狗', call('quote', { symbols: 'SH600519' }), { timeoutMs: 40000 })
+  record('API异常', 'seed_wait ~20s 触发', r && /\[seed_wait\]/.test(r.error || '') && Date.now() - t0 >= 19000, 'error=' + (r && r.error) + ' 耗时=' + (Date.now() - t0) + 'ms')
 }
 // h) JSON 结构异常（顶层是数组/字符串/巨型嵌套）
 {

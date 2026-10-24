@@ -201,6 +201,30 @@ console.log('== U1 调度与缓存 ==')
   ok(!JSON.parse(ctx.__files['.xueqiu-login.json']).cookie, '成功注销后文件清空为 {}')
 }
 {
+  // login.save 写盘失败降级：登录仍成功（会话内有效）但返回 persistWarning=true——
+  // 静默降级会让磁盘上的旧账号 cookie 在重启后悄然复活，UI 需可见信号提示重新登录
+  const plugin = loadPluginForForm()
+  const ctx = makeCtx({
+    files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=OLDACC; u=1' }) },
+    shell: scriptShell([{ match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' }]),
+  })
+  const origGet = ctx.get.bind(ctx)
+  let failWrites = false
+  ctx.get = (name) => {
+    const svc = origGet(name)
+    if (name === 'fs' && failWrites && svc) return Object.assign({}, svc, { writeText: async () => { throw new Error('EIO: mock disk full') } })
+    return svc
+  }
+  const call = await pluginApi(plugin, ctx)
+  failWrites = true
+  const r = await call('login.save', { cookie: 'Cookie: xq_a_token=NEWACC; u=9' })
+  ok(r.ok && r.data.loggedIn === true && r.data.persistWarning === true, '写盘失败时登录成功且带 persistWarning [' + JSON.stringify(r.data || {}).slice(0, 80) + ']')
+  const st = await call('login.status', {})
+  ok(st.ok && st.data.loggedIn === true, '会话内登录态有效（内存身份不回退）')
+  ok(ctx.__files['.xueqiu-login.json'].includes('OLDACC'), '磁盘旧文件未被破坏性写入')
+  failWrites = false
+}
+{
   // login.save 成功全链路：校验通过 → 登录态生效 + .bak 伴生文件生成 + 缓存失效
   const { call, shell, ctx } = await fresh([
     { match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1,"name":"全部"}]}}' },
@@ -226,13 +250,15 @@ console.log('== U1 调度与缓存 ==')
 }
 {
   // 登录凭证权限收紧：saveLogin 落盘后发出 chmod 600（有 shell 且 fs 提供 processPath 时）
+  // 主文件与 .bak 双目标都锁死（>=2 + 显式 .bak 断言——只查 >=1 时删掉 .bak 收紧代码测试仍过）
   const { call, shell } = await fresh([
     { match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' },
   ])
   await call('login.save', { cookie: 'Cookie: xq_a_token=CHMODME; u=1' })
   const chmods = shell.calls.filter((c) => /chmod 600/.test(c.cmd))
-  ok(chmods.length >= 1, '登录文件写入后发出 chmod 600（calls=' + chmods.length + '）')
-  ok(chmods.every((c) => c.cmd.includes('.xueqiu-login.json')), 'chmod 目标是登录文件')
+  ok(chmods.length >= 2, '登录文件与 .bak 双双发出 chmod 600（calls=' + chmods.length + '）')
+  ok(chmods.some((c) => /\.xueqiu-login\.json'/.test(c.cmd)), 'chmod 目标含登录主文件')
+  ok(chmods.some((c) => /\.xueqiu-login\.json\.bak'/.test(c.cmd)), 'chmod 目标含登录 .bak（同内容备份不再 0644 落盘）')
 }
 {
   // actQuote 截断提示：超量符号返回 truncated 计数字段

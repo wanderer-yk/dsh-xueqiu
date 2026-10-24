@@ -594,7 +594,28 @@ return {
       if (hit !== undefined) return Promise.resolve(hit)
       const pending = cache.inflightGet(url)
       if (pending) return pending
-      const p = attemptChain().then(function (data) {
+      // 首次播种在闸外完成（零信任复审加固）：attemptOnce 的 curl 会惰性播种，
+      // 旧路径首个请求在 gate fn 内串起「2×10s 种子 + 15s 数据 curl」=35s，超 30s 看门狗
+      // 预算→假 [timeout]。匿名路径先在闸外把 cookie 备好（ensureCookie 自带并发去重，
+      // cookie 就绪时同步返回零开销）；登录态/显式 cookie 请求不经此（与 curl 层判定一致）。
+      // 注意 ①：预播种必须在 inflight promise 内部——放在 inflightSet 之前会撕开去重窗口，
+      // 并发同 URL 请求各走一条链（stampede，unit.mjs 断言当场抓获）。
+      // 注意 ②：闸外等待必须自带 race 看门狗——shell 层整体挂死时播种 promise 永不结算
+      //（种子 spec 的 timeoutMs 由 shell 层执行，mock/挂死 shell 不认），无兜底则请求
+      // 永久悬挂（edge.mjs 全挂 shell 用例当场抓获）。预算 20s = 种子链真实上界（2×10s）。
+      const SEED_WAIT_MS = 20000
+      const p = (async function () {
+        if (opts.cookie === undefined && (anonymous || !login)) {
+          await new Promise(function (resolve, reject) {
+            const cancel = ctx.timeout(function () {
+              reject(new Error('[seed_wait] 预播种等待超时（shell 无响应），本次请求先报错，稍后自动重试'))
+            }, SEED_WAIT_MS)
+            ensureCookie(false).then(function (v) { try { cancel() } catch (e) { /* ignore */ } resolve(v) },
+              function (e) { try { cancel() } catch (e2) { /* ignore */ } reject(e) })
+          })
+        }
+        return attemptChain()
+      })().then(function (data) {
         if (ttl > 0) cache.put(url, data)
         return data
       })
@@ -1054,15 +1075,20 @@ return {
       login = { cookie: cookie, uid: uid, screenName: screenName, savedAt: Date.now() }
       cloudPid = null
       cache.clear()   // 身份切换：匿名期缓存的登录态专属数据（云端自选/财务字段）必须失效
-      // 登录写盘失败不阻断登录（会话内仍有效，仅重启后丢失）：记事件供 debug RPC 排查
-      try { await saveLogin() } catch (e) { dbgEvent('login-persist-fail', String((e && e.message) || e)) }
+      // 登录写盘失败不阻断登录（会话内仍有效，仅重启后丢失）：记事件 + 返回 persistWarning
+      // 让 UI 可提示"重启后需重新登录"——静默降级会让磁盘上的旧账号 cookie 在重启后悄然复活
+      let persistWarning = false
+      try { await saveLogin() } catch (e) {
+        persistWarning = true
+        dbgEvent('login-persist-fail', String((e && e.message) || e))
+      }
       // 登录成功即强制同步一次云端自选（云端为准镜像；失败不阻塞登录）
       let symbols = null
       try {
         await maybeAutoSync(true)
         symbols = (watchlist || {}).symbols
       } catch (e) { /* 云端自选拉取失败，保留本地列表 */ }
-      return { loggedIn: true, screenName: screenName, uid: uid, symbols: symbols }
+      return { loggedIn: true, screenName: screenName, uid: uid, symbols: symbols, persistWarning: persistWarning }
     }
 
     async function actLoginLogout() {
@@ -1076,8 +1102,13 @@ return {
       cloudPid = null
       revoked = true   // 注销哨兵：loadLogin 见此短路，杜绝读盘竞态复活
       try { await saveLogin() } catch (e) {
-        login = prev; revoked = false
-        throw new Error('注销未完全生效（登录状态写盘失败: ' + String((e && e.message) || e) + '），请检查磁盘/权限后重试')
+        // 仅当 login 仍为 null 时回滚：写盘挂起期间若并发 login.save 已切换到新身份
+        // （内存=磁盘=新 cookie），回滚成 prev 会把内存掰回旧身份、与磁盘分裂
+        if (login === null) {
+          login = prev; revoked = false
+          throw new Error('注销未完全生效（登录状态写盘失败: ' + String((e && e.message) || e) + '），请检查磁盘/权限后重试')
+        }
+        throw new Error('注销未完全生效（写盘期间登录态已被并发更换，现保持新登录身份；错误: ' + String((e && e.message) || e) + '）')
       }
       revoked = false
       return { loggedIn: false }

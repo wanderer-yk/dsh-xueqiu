@@ -1026,7 +1026,8 @@ exports.default = {
         setLoginMsg(null)
         call('login.save', { cookie: c }).then(function (d) {
           setLoginSt({ loggedIn: true, screenName: (d && d.screenName) || '', uid: d ? d.uid : null })
-          setLoginMsg({ ok: true, text: '登录成功' + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') })
+          // persistWarning：登录写盘失败（会话内有效，重启后需重新粘贴）——host 侧事件留痕，UI 显式告知
+          setLoginMsg({ ok: true, text: '登录成功' + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') + (d && d.persistWarning ? '（注意：登录状态写盘失败，重启后需重新登录）' : '') })
           setCookieInput('')
           setLoginOpen(false)
           onSynced()
@@ -1120,6 +1121,9 @@ exports.default = {
       }
       function removeWatch(symbol) {
         call('watchlist.remove', { symbol: symbol }).then(function (data) {
+          // 作废在途行情轮询响应：其 watchlist.get 快照发出于删除之前（含已删行），
+          // 落地会把幽灵行带回来（旧实现靠下一轮轮询 ≤20s/60s 自愈，现在直接拦断）
+          ++mktSeq.current
           setWatchlist((data && data.symbols) || [])
           // 函数式更新：读闭包 quotes 是旧值，快速连删两只时第二响应会复活第一只已删行
           setQuotes(function (qs) { return qs.filter(function (q) { return q.symbol !== symbol }) })
