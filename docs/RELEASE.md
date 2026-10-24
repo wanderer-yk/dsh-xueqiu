@@ -49,7 +49,7 @@
 
 ## 发布 checklist
 
-1. 改代码：只改 `dynamic/`，然后 `npm run generate`
+1. 改代码：只改 `src/{host,client}/*.js`（手写 ESM 真源，2026-10 模块化反转起取代旧 dynamic/ 直改），然后 `npm run generate` 重新生成四形态
 2. 动态模式自测（cordis define/run + 浏览器）
 3. `npm run check`（**发版人本地 strict 数据关**——CI 数据中心出口 IP 恒被雪球拦截，tag CI 只验证结构关卡 1-5/7 + 离线套件；赶时间可先 `check:fast`，但发版前必须在未被风控拦截的网络跑一次全量）
 4. 版本号 + 双语 changelog → commit → push

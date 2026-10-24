@@ -9,6 +9,15 @@ on:
   schedule:
     - cron: '0 21 * * *' # 每天 UTC 21:00（北京 05:00）
 
+# 全 job 统一 bash：windows-latest 默认 pwsh 逐行执行多行 run 块、退出码只取最后
+# 一条命令——schedule run 40041139179 实证 cookie.mjs "12 passed, 4 failed" +
+# unit.mjs TypeError 崩溃时步骤仍 conclusion=success，Windows 离线矩阵自设立以来
+# 实际从未把关。windows runner 自带 Git Bash；live 步骤内的 pwsh 由 node 子进程
+# 自行 spawn，不受 step shell 影响。
+defaults:
+  run:
+    shell: bash
+
 jobs:
   static-install-smoke:
     runs-on: ubuntu-latest
@@ -38,6 +47,7 @@ jobs:
           node qa/client-pure.mjs
           node qa/cache.mjs
           node qa/client-bundle.mjs
+          node qa/scheduler.mjs
       - name: Static install smoke (real user path)
         run: bash scripts/static-smoke.sh
         env:
@@ -62,7 +72,7 @@ jobs:
         run: node qa/contract.mjs
         env:
           XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
-      - name: Live API test (53 assertions)
+      - name: Live API test
         run: node qa/live.mjs
 
   # Windows 支持：DSH win32 层 shell 为 PowerShell。curl.exe 显式调用绕开 PS 5.1 的
@@ -94,6 +104,7 @@ jobs:
           node qa/client-pure.mjs
           node qa/cache.mjs
           node qa/client-bundle.mjs
+          node qa/scheduler.mjs
       - name: Live API test via pwsh shell (real Xueqiu, anonymous)
         # P0-C：真连雪球的 live 步骤只在每日定时/手动触发跑——PR 上匿名通道被出口 IP
         # 风控拦截时会掩盖真正的结构性回归；离线套件（上方）每次 PR 仍全量跑

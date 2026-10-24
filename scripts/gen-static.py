@@ -26,6 +26,14 @@
 """
 import re, sys, pathlib
 
+# Windows 控制台默认 cp1252/OEM 代码页：中文输出直接 UnicodeEncodeError（CI 实证），
+# drift 报错信息会整段丢失。统一重配 stdout/stderr 为 UTF-8（旧 Python 无 reconfigure 时静默跳过）
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+except Exception:
+    pass
+
 root = pathlib.Path(__file__).resolve().parent.parent
 check_only = '--check' in sys.argv
 
