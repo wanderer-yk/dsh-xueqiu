@@ -28,7 +28,7 @@
 | 🏷️ Market region | Floating region: header row + four indices (SSE/SZSE/ChiNext/STAR50) in two columns + top-12 watchlist quotes in a two-column grid; click toggles the panel, drag to reposition, ⤡ grip resizes width 120–480px (double-click resets 320px), width & position persisted |
 | 📏 Resizable | Drag the bottom handle (160px–85% viewport, double-click resets); height persisted |
 | ⌨️ Esc collapse | Esc closes detail first, then the panel; reopen via badge or ticker bar |
-| 🛡️ Request guard | Concurrency 2 + 100ms min gap; **30s watchdog** force-releases hung slots; cookie risk-control auto reseed & retry; rate-limit backoff; **auto-pauses all polling while the tab is hidden** |
+| 🛡️ Request guard | Concurrency 2 + 100ms min gap; **30s watchdog** reports timeouts to callers (hung requests honestly hold their slot until they truly settle, never faking a release that breaks the concurrency cap); cookie risk-control auto reseed & retry; rate-limit backoff; **auto-pauses all polling while the tab is hidden** |
 | 🗂️ Progressive detail | Quote + kline render first; minute/finance/KOL merge in as they arrive |
 | ⏱️ Smart refresh | 20s during trading hours, slows down after close |
 | 🕐 Market sessions | Header shows **CN/HK/US** session (open·lunch·pre·closed), badge shows precise A-share session |
@@ -106,7 +106,7 @@ define a plugin with cordis_define (kind: new):
 The data layer is defended in depth — safe to leave open for hours:
 
 - **Request gate**: max 2 concurrent, 100ms minimum gap, mirroring the web client's rhythm.
-- **30s watchdog**: any hung request is force-released after 30s so the pipeline never freezes.
+- **30s watchdog**: any hung request gets a timeout error after 30s; the slot is honestly held until the request truly settles (no fake release breaking the concurrency cap of 2; `running`/`waiters` observable via the `debug` RPC).
 - **TTL cache + in-flight dedup**: identical URLs hit cache within the window; concurrent duplicates share one Promise.
 - **Cookie self-healing**: anonymous cookie expiry (error 400016) or risk-control empty responses trigger automatic reseeding and retry.
 - **Rate-limit backoff**: 2s → 4s exponential backoff on "too frequent" errors.

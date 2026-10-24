@@ -1069,7 +1069,7 @@ export default {
       // 顺序：先落盘 {} 再清内存。若先置 null，saveLogin 两次写盘完成前的毫秒窗内并发
       // loadLogin（login===null 永远重读文件）会把旧文件里的 cookie 读回内存——已注销身份复活
       // 写盘失败（磁盘满/权限）时回滚内存身份并向用户报错：磁盘旧 cookie 与内存保持一致，
-      // 重启后不会"已注销又复活"（saveLogin 透传写错误，回滚路径自 v1.25.1 起真正可达）
+      // 重启后不会"已注销又复活"（saveLogin 透传写错误，回滚路径真实可达）
       cache.clear()   // 缓存 key 不含登录维度：切换身份后旧数据（含 24h TTL 的财务）必须全量失效
       const prev = login
       login = null

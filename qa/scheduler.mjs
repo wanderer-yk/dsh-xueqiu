@@ -1,7 +1,7 @@
 // qa/scheduler.mjs — 调度闸单测（假时钟注入，确定性、毫秒级跑完）。
 // makeScheduler(timeoutFn) 的 timeoutFn 接缝使全部定时行为可离线驱动：
 // 覆盖并发上限 2、最小间隔 100ms、看门狗「报错不放槽」的并发不变式
-// （v1.25.1 修复：旧实现超时即释放槽位，判死的 curl 仍在飞，瞬时并发突破
+// （旧实现超时即释放槽位，判死的 curl 仍在飞，瞬时并发突破
 // 上限且 shell 挂死时形成孤儿风暴）、结算后的单次释放。
 import { makeScheduler } from '../src/host/scheduler.js'
 
@@ -58,7 +58,7 @@ console.log('== S1 并发上限与最小间隔 ==')
   ok(sched.stats().running === 0 && sched.stats().waiters === 0, '全部结算后 running=0（无重复释放）')
 }
 
-console.log('== S2 看门狗并发不变式（v1.25.1 修复回归）==')
+console.log('== S2 看门狗并发不变式（超时不放槽的回归防线）==')
 {
   const ck = fakeClock()
   const sched = makeScheduler(ck.timeoutFn)
