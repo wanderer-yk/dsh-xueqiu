@@ -69,6 +69,27 @@ record('注册对象 kind=prefix / path=/xq-rpc', reg.kind === 'prefix' && reg.p
   const r = await fire(reg.handler, { host: '127.0.0.1:3080' }, [])
   record('无 Origin → 403', r.status === 403, 'status=' + r.status)
 }
+// ---- 桌面 App 转发签名（无 Origin/Referer/Sec-Fetch-Site + Sec-Fetch-Mode: cors）----
+{
+  const body = JSON.stringify({ action: 'quote', args: { symbols: 'SH600519' } })
+  // 完整签名 → 放行（dsh-app://app 经 forwardWebRequest 只留 Host + Sec-Fetch-Mode: cors）
+  const r = await fire(reg.handler, { host: '127.0.0.1:3080', 'sec-fetch-mode': 'cors' }, [body])
+  let parsed = null
+  try { parsed = JSON.parse(r.body) } catch (e) { /* 下面断言 */ }
+  record('桌面转发签名（无三来源头 + mode: cors）→ 200', r.status === 200 && parsed && parsed.ok === true, 'status=' + r.status + ' body=' + r.body.slice(0, 120))
+  // 缺 sec-fetch-mode（如 curl 裸调）→ 仍 403
+  const r2 = await fire(reg.handler, { host: '127.0.0.1:3080' }, [body])
+  record('无 Origin 且无 sec-fetch-mode → 403', r2.status === 403, 'status=' + r2.status)
+  // 混合签名：mode: cors 但带 Referer（浏览器不可能，疑似伪造）→ 403
+  const r3 = await fire(reg.handler, { host: '127.0.0.1:3080', referer: 'https://www.xueqiu.com/', 'sec-fetch-mode': 'cors' }, [body])
+  record('无 Origin 但带 Referer + mode: cors → 403', r3.status === 403, 'status=' + r3.status)
+  // 混合签名：mode: cors 但带 Sec-Fetch-Site → 403
+  const r4 = await fire(reg.handler, { host: '127.0.0.1:3080', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' }, [body])
+  record('无 Origin 但带 Sec-Fetch-Site → 403', r4.status === 403, 'status=' + r4.status)
+  // 桌面签名但 Host 非回环 → 仍 403（回环栅栏优先）
+  const r5 = await fire(reg.handler, { host: 'evil.example.com', 'sec-fetch-mode': 'cors' }, [body])
+  record('桌面签名 + Host 非回环 → 403', r5.status === 403, 'status=' + r5.status)
+}
 // ---- 403：跨源 Origin ----
 {
   const r = await fire(reg.handler, { host: '127.0.0.1:3080', origin: 'http://evil.example.com' }, [])

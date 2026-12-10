@@ -942,8 +942,14 @@ export default {
             const hostAuth = hostHeader.replace(/^(.*[^:]):\d+$/, '$1')
             const loopback = hostAuth === '127.0.0.1' || hostAuth === 'localhost' || hostAuth === '[::1]' || hostAuth === '::1'
             if (!loopback) { res.writeHead(403); res.end('forbidden'); return }
-            // 浏览器对（哪怕同源的）POST fetch 必带 Origin；无 Origin 一律拒绝（curl/本机进程裸调）
-            if (!origin || (origin !== 'http://' + hostHeader && origin !== 'https://' + hostHeader)) {
+            // 浏览器对（哪怕同源的）POST fetch 必带 Origin；无 Origin 一律拒绝（curl/本机进程裸调）。
+            // 例外：桌面 App（dsh-app://app → forwardWebRequest 回环转发）会抹掉 Origin/Referer/Sec-Fetch-Site，
+            // 只留 Host 和 Sec-Fetch-Mode: cors。该签名浏览器跨站请求无法伪造（跨站 POST 必带 Origin），单独放行。
+            const referer = req.headers.referer ? String(req.headers.referer) : ''
+            const fetchMode = req.headers['sec-fetch-mode'] ? String(req.headers['sec-fetch-mode']) : ''
+            const fetchSite = req.headers['sec-fetch-site'] ? String(req.headers['sec-fetch-site']) : ''
+            const desktopForwarded = !origin && !referer && !fetchSite && fetchMode === 'cors'
+            if (!desktopForwarded && (!origin || (origin !== 'http://' + hostHeader && origin !== 'https://' + hostHeader))) {
               res.writeHead(403); res.end('forbidden'); return
             }
             const chunks = []
