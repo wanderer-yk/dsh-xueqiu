@@ -199,6 +199,11 @@ dsh-xueqiu/
 
 ## 📋 更新日志
 
+- **1.25.1**（2026-12-10）
+  - 修复：**桌面 App 面板 100% 403（issue #3/#5）**——桌面端 `forwardWebRequest` 转发前抹掉 Origin/Referer/Sec-Fetch-Site，只留 Host + `Sec-Fetch-Mode: cors`，恰好命中 `/xq-rpc` 栅栏「无 Origin 一律拒绝」，导致"网页版正常、桌面版全废"。现对该转发签名单独放行：浏览器跨站 POST 必带 Origin，无法伪造此签名；裸 curl（无 sec-fetch-mode）、伪造混合头（带任一来源头）、非回环 Host 均仍 403。`qa/fence.mjs` 新增 6 用例覆盖放行与伪造/降级路径。
+  - 重构：**模块化反转**——`src/{host,client}/*.js` 手写 ESM 真源入库，`gen-static.py` 拓扑排序拼装生成四个安装形态产物（详见 docs/RELEASE.md），qa 直接 import 直测。
+  - 修复：P0 五连修——调度器并发不变式（挂起请求诚实占槽）/ 注销落盘竞态 / `.bak` 权限 / 两处闭包竞态；零信任复审加固轮全部发现项落地。
+  - 修复（CI）：全 job 统一 `shell: bash`——Windows 离线矩阵门禁失效修复。
 - **1.25.0**（2026-10-23）
   - 修复：**匿名链路对冷启动的脆弱性（当日实测事故）**——部分网络 IP 上两个种子 URL 均被雪球边缘节点（TencentEdgeOne）拦截（HTTP 5xx 不发 set-cookie），活进程靠内存 cookie 存活、重启即死板。三层加固：① 播种成功的匿名 cookie 落盘 `$DSH_HOME/dsh-xueqiu/.xueqiu-anon.json`，冷启动先读文件免播种（失效自动重播种自愈并覆盖）；② 种子请求补浏览器导航头（Accept/Accept-Language/sec-fetch 系）+ `--compressed` 收窄指纹差异，单种子超时 12s→8s（最坏 2×10s+12s 不再撞穿 30s 看门狗）；③ 播种失败 + 上游 400016 时快速失败为 `[seed_blocked]`，文案直接引导"面板右上登录粘贴 Cookie"，不再空转 3 轮上游请求循环报错。
   - 新增：`qa/probe-seed.mjs` 播种探针（候选 URL × 头组合实测 set-cookie 返回，扩容播种链的决策工具，不进 CI）。

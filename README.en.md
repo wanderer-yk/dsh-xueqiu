@@ -135,6 +135,11 @@ The data layer is defended in depth — safe to leave open for hours:
 
 ## Changelog
 
+- **1.25.1** (2026-12-10)
+  - Fix: **Desktop app panel always 403 (issues #3/#5)** — the desktop `forwardWebRequest` strips Origin/Referer/Sec-Fetch-Site before forwarding, leaving only Host + `Sec-Fetch-Mode: cors`, which always hit the `/xq-rpc` fence's "no Origin → reject" rule ("web works, desktop broken"). The forwarded signature is now allow-listed: browsers cannot forge it on cross-site POSTs (Origin is mandatory); bare curl (no sec-fetch-mode), spoofed mixed headers (any origin header present) and non-loopback hosts still get 403. Six new cases in `qa/fence.mjs`.
+  - Refactor: **modularization inversion** — hand-written ESM true sources under `src/{host,client}/*.js`; `gen-static.py` assembles the four install artifacts via topological bundling (see docs/RELEASE.md); qa suites now import the sources directly.
+  - Fix: P0 batch — scheduler concurrency invariant (in-flight requests honestly hold slots) / logout persistence race / `.bak` permissions / two closure races; zero-trust review findings all landed.
+  - Fix (CI): all jobs pinned to `shell: bash` — Windows offline matrix gate restored.
 - **1.25.0** (2026-10-23)
   - Fix: **cold-start fragility of the anonymous path (same-day live incident)** — on some network IPs both seed URLs get blocked by Xueqiu's edge (TencentEdgeOne, HTTP 5xx with no set-cookie), so a live process survives on its in-memory cookie while any restart lands dead. Three-layer hardening: ① seeded anonymous cookie now persists to `$DSH_HOME/dsh-xueqiu/.xueqiu-anon.json` and cold starts reuse it (self-healing reseed on expiry); ② seed requests carry browser-navigation headers + `--compressed`, per-seed timeout 12s→8s (worst case no longer punches through the 30s watchdog); ③ seed failure + upstream 400016 now fails fast as `[seed_blocked]` with actionable guidance (paste a browser Cookie to unlock) instead of burning 3 upstream round-trips in a loop.
   - Add: `qa/probe-seed.mjs` seed probe (candidate URLs × header sets, prints set-cookie results — decision tool for extending the seed chain, not in CI).
