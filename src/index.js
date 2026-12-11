@@ -159,6 +159,8 @@ function classifyError(data) {
   const code = String(data.error_code)
   const desc = String(data.error_description || '')
   if (code === '400016') return { kind: 'cookie_expired', code: code, desc: desc || 'Cookie 失效', retryable: true }
+  // 10022 = 上游对登录态接口（7×24 快讯等）的匿名拒绝：不可重试，重试链只会白烧请求
+  if (code === '10022') return { kind: 'login_required', code: code, desc: desc || '该接口需要登录雪球账号', retryable: false }
   if (/频繁|频率|too many|429/i.test(desc) || code === '400017') return { kind: 'rate_limited', code: code, desc: desc || '请求过于频繁', retryable: true }
   return { kind: 'api', code: code, desc: desc || ('雪球错误 ' + code), retryable: false }
 }
@@ -1299,7 +1301,7 @@ export default {
     const XQ_AGENT_TOOLS = [
       {
         name: 'xueqiu_quote',
-        description: '获取股票/指数实时行情快照（雪球数据源，支持A股/港股/美股/指数/ETF）。\n\n何时使用：用户问"XX现在多少钱"、"XX今天涨跌多少"、"XX市值/市盈率多少"，或需要多只股票的当前价格做对比、计算持仓市值时。\n\n输入：symbols 为雪球代码，逗号分隔，一次最多 20 只。代码格式：A股 SH600519/SZ300750（贵茅台/宁德），港股 00700（腾讯），美股 AAPL/TSLA，指数 SH000001（上证）。用户只说中文名或 ticker 时，先用 xueqiu_search 查代码。\n\n输出：每只返回 symbol、name、current（现价）、percent（涨跌幅%）、chg（涨跌额）、open/high/low、last_close（昨收）、volume/amount（量/额；volume 单位为股，A股 1手=100股，换算手数请 ÷100）、market_capital（市值）、pe_ttm、pb、turnover_rate。港股美股实时，A股盘中实时。',
+        description: '获取股票/指数/ETF 实时行情快照（A股/港股/美股）。\n\n何时用：用户问某只"现在多少钱/涨跌多少/市值/成交多少"，或多只对比、算持仓市值。\n\n输入：symbols 逗号分隔，一次最多 20 只，如 "SH600519,00700,AAPL"。用户只说中文名时先用 xueqiu_search 查代码。\n\n输出：每只含 symbol、name、current、percent、chg、open/high/low、last_close、volume（单位为股，A股 1手=100股）、amount、market_capital、turnover_rate。',
         parameters: {
           type: 'object',
           properties: {
@@ -1317,8 +1319,7 @@ export default {
             return {
               symbol: q.symbol, name: q.name, current: q.current, percent: q.percent, chg: q.chg,
               open: q.open, last_close: q.last_close, high: q.high, low: q.low,
-              volume: q.volume, amount: q.amount, market_capital: q.market_capital,
-              pe_ttm: q.pe_ttm, pb: q.pb, turnover_rate: q.turnover_rate
+              volume: q.volume, amount: q.amount, market_capital: q.market_capital, turnover_rate: q.turnover_rate
             }
           })
           return JSON.stringify({ status: r.status, count: rows.length, list: rows })
@@ -1326,7 +1327,7 @@ export default {
       },
       {
         name: 'xueqiu_kline',
-        description: '获取历史K线（OHLCV + 涨跌幅），用于走势分析和技术计算。\n\n何时使用：用户问"XX最近的走势"、"最近一个月涨了多少"，或需要计算均线/区间涨跌幅/波动率等技术指标时。只要最新价格就够的话用 xueqiu_quote，别拉K线。\n\n输入：symbol 为单只雪球代码（如 SH600519）；period 可选 1m/5m/15m/30m/60m/day/week/month（默认 day）；count 5–250 根（默认 60，含最新一根）。\n\n输出：按时间升序的数组，每根含 time（本地时区 ISO）、open/high/low/close、volume（单位为股，A股 1手=100股）、percent（该根涨跌幅%）。可直接用于计算区间涨跌 = (末根 close / 首根前收盘 - 1)。',
+        description: '历史K线（OHLCV + 涨跌幅）。趋势/涨跌/最高最低/均线这类问题直接引用返回的 summary——host 已算好，不要自行重算；需要逐根明细才看 rows。\n\n输入：symbol 为单只雪球代码（如 SH600519）；period 可选 1m/5m/15m/30m/60m/day/week/month（默认 day）；count 5–250 根（默认 60）。\n\n输出：summary（区间起止/区间涨跌%/最高/最低/MA5·10·20·60/日涨跌标准差/均量）+ rows[]（time 本地时区、open/high/low/close、volume 单位为股，A股 1手=100股、percent，按时间升序）。',
         parameters: {
           type: 'object',
           properties: {
@@ -1349,12 +1350,41 @@ export default {
             return { time: xqIso(k.timestamp), open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, percent: k.percent }
           })
           if (!rows.length) return JSON.stringify({ error: '无K线数据（检查代码是否正确，如 SH600519）' })
-          return JSON.stringify({ symbol: String(args.symbol || ''), period: String(args.period || 'day'), count: rows.length, rows: rows })
+          // host 预计算摘要：模型最高频的"涨了多少/最高最低/均线/波动"直接引用，省 token 且消除心算误差
+          const close = rows.map(function (k) { return Number(k.close) })
+          const pct = rows.map(function (k) { return Number(k.percent) }).filter(function (x) { return isFinite(x) })
+          const last = rows[rows.length - 1]
+          const ma = function (n) {
+            const c = close.slice(-n)
+            return c.length ? +(c.reduce(function (a, b) { return a + b }, 0) / c.length).toFixed(2) : null
+          }
+          const mean = pct.length ? pct.reduce(function (a, b) { return a + b }, 0) / pct.length : 0
+          const std = pct.length > 1 ? Math.sqrt(pct.reduce(function (a, b) { return a + (b - mean) * (b - mean) }, 0) / pct.length) : 0
+          let hi = rows[0], lo = rows[0]
+          for (let i = 1; i < rows.length; i++) {
+            if (Number(rows[i].high) > Number(hi.high)) hi = rows[i]
+            if (Number(rows[i].low) < Number(lo.low)) lo = rows[i]
+          }
+          const vol = rows.map(function (k) { return Number(k.volume) }).filter(function (x) { return isFinite(x) })
+          const first = rows[0]
+          const chg = Number(first.close) ? (Number(last.close) - Number(first.close)) / Number(first.close) * 100 : null
+          const summary = {
+            range: first.time.slice(0, 10) + '~' + last.time.slice(0, 10),
+            bars: rows.length,
+            chg_pct: chg === null ? null : +chg.toFixed(2),
+            last_close: last.close,
+            highest: { time: hi.time.slice(0, 10), price: Number(hi.high) },
+            lowest: { time: lo.time.slice(0, 10), price: Number(lo.low) },
+            ma5: ma(5), ma10: ma(10), ma20: ma(20), ma60: ma(60),
+            pct_std: +std.toFixed(2),
+            avg_volume: vol.length ? Math.round(vol.reduce(function (a, b) { return a + b }, 0) / vol.length) : null
+          }
+          return JSON.stringify({ symbol: String(args.symbol || ''), period: String(args.period || 'day'), summary: summary, rows: rows })
         }
       },
       {
         name: 'xueqiu_search',
-        description: '按名称/拼音/代码搜索雪球证券，把用户口中的股票名解析为雪球代码。\n\n何时使用：用户提到股票中文名（"茅台"、"腾讯"）、ticker（"AAPL"、"TSLA"）或纯代码（"600519"），而你不确定对应的雪球代码时，先调本工具再调 xueqiu_quote / xueqiu_kline。支持A股/港股/美股/指数/ETF。\n\n输入：q 为搜索词（中文名、全拼如 maotai、代码或 ticker）。\n\n输出：候选列表（代码+名称），按相关度排序；同名/近似名多只时取第一条或多条并列让用户确认。',
+        description: '按名称/代码搜索雪球证券，把股票名解析为雪球代码（注意：拼音不支持，中文或代码有效）。\n\n何时用：用户提到股票中文名（"茅台"、"腾讯"）或代码（"600519"）而不确定雪球代码时，先调本工具再调 xueqiu_quote / xueqiu_kline。支持A股/港股/美股/指数/ETF。\n\n输入：q 为中文股票名或代码。\n\n输出：候选列表（code+name），按相关度排序；同名/近似名多只时取第一条或并列让用户确认。',
         parameters: {
           type: 'object',
           properties: {
@@ -1397,7 +1427,7 @@ export default {
       },
       {
         name: 'xueqiu_news',
-        description: '获取雪球7×24实时财经快讯流（A股/港美股/宏观）。\n\n何时使用：用户问"今天有什么财经新闻"、"盘中有什么消息"、"刚才发生了什么"，或需要市场背景信息辅助解读行情时。\n\n输入：count 1–30 条（默认 15，上游每页约 10 条，超出时自动向后翻页补足）；max_id 为翻页游标——需要看更早的历史时，传上一页返回的 oldest_id。\n\n输出：按时间降序的快讯数组，每条含 time、text、mark（1=重要，其余为普通）；返回值带 oldest_id 供继续翻页。',
+        description: '雪球 7×24 快讯流。注意：上游要求登录，匿名调用会返回 loginRequired 提示（面板已登录 Cookie 时可用）。\n\n输入：count 1–30（默认 15）；max_id 为翻页游标（传上一页返回的 oldest_id 看更早）。\n\n输出：items[]（time/mark 重要标记/text，按时间降序）；未登录返回 {loginRequired:true, error} 引导文案，不是故障。',
         parameters: {
           type: 'object',
           properties: {
@@ -1414,15 +1444,24 @@ export default {
           const want = Math.min(Math.max(parseInt(args.count, 10) || 15, 1), 30)
           const rows = []
           let cursor = args.max_id
-          for (let page = 0; page < 3 && rows.length < want; page++) {
-            const r = await actNews({ count: 30, max_id: cursor })
-            const items = r.items || []
-            if (!items.length) break
-            for (let i = 0; i < items.length && rows.length < want; i++) {
-              const n = items[i]
-              rows.push({ id: n.id, time: xqIso(n.created_at), mark: n.mark, text: String(n.text || '').slice(0, 160) })
+          try {
+            for (let page = 0; page < 3 && rows.length < want; page++) {
+              const r = await actNews({ count: 30, max_id: cursor })
+              const items = r.items || []
+              if (!items.length) break
+              for (let i = 0; i < items.length && rows.length < want; i++) {
+                const n = items[i]
+                rows.push({ id: n.id, time: xqIso(n.created_at), mark: n.mark, text: String(n.text || '').slice(0, 160) })
+              }
+              cursor = items[items.length - 1].id
             }
-            cursor = items[items.length - 1].id
+          } catch (e) {
+            const msg = String((e && e.message) || e)
+            // 上游 2026-12 起对快讯接口拒绝匿名访问（10022）：给模型明确的出路而非裸错误
+            if (/login_required/.test(msg)) {
+              return JSON.stringify({ loginRequired: true, count: 0, items: [], error: '7×24 快讯需要登录雪球账号（面板右上「登录」粘贴 Cookie 后可用），匿名访问被上游拒绝' })
+            }
+            throw new Error(msg)
           }
           return JSON.stringify({ count: rows.length, oldest_id: rows.length ? rows[rows.length - 1].id : null, items: rows })
         }
