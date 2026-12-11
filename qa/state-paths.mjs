@@ -15,7 +15,10 @@ function record(name, pass, detail) {
 
 function pathFs(files, opts = {}) {
   return {
-    resolve: async (p) => (p && p[0] === '/') ? p : (WS + '/' + p),
+    // 绝对路径原样返回；相对路径按工作区根拼接。判定与 mock-ctx.js resolve 同款
+    // （兼容 Windows 盘符 C:\… 与 POSIX /…）：曾用 p[0] === '/' 判否，CI windows-latest
+    // 上稳定目录探测被拼到 WS 下，四条稳定目录断言全挂——2026-10-23 起 windows job 因此中断
+    resolve: async (p) => /^([A-Za-z]:)?[\\/]/.test(String(p)) ? p : (WS + '/' + p),
     readText: async (p) => { if (!(p in files)) throw new Error('ENOENT: ' + p); return files[p] },
     writeText: async (p, t) => {
       if (opts.denyOutsideWs && p.indexOf(WS + '/') !== 0) throw new Error('EPERM: ' + p)

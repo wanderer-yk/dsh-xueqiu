@@ -27,7 +27,11 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        run: npm i -g @deepseek-ai/dsh pnpm
+        # @latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
+        # prerelease（rc/alpha），裸包名可能被按范围 * 解析——* 不匹配 prerelease，
+        # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
+        # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
+        run: npm i -g @deepseek-ai/dsh@latest pnpm
       - name: Source sync + syntax gates
         run: |
           python3 scripts/gen-static.py --check
@@ -133,7 +137,8 @@ jobs:
         # agent-browser 锁定 0.27.0（本地验证可用的版本）：新版可能改变 open 的默认
         # 等待策略（如 network-idle——dsh web 有常驻连接永不 idle，会精确复现
         # "本地过、CI 挂"），升版本需先在本地对 0.2.x dsh 全流程彩排
-        run: npm i -g @deepseek-ai/dsh pnpm agent-browser@0.27.0
+        # 同上：@latest 走 dist-tag 解析，规避裸包名 → 范围 * 不匹配 prerelease 的 ETARGET
+        run: npm i -g @deepseek-ai/dsh@latest pnpm agent-browser@0.27.0
       - name: Install Chromium for agent-browser
         run: npx playwright install chromium --with-deps
       - name: Boot synthetic DSH instance + run browser E2E
