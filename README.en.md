@@ -135,6 +135,8 @@ The data layer is defended in depth — safe to leave open for hours:
 
 ## Changelog
 
+- **1.26.1** (2026-12-11)
+  - Performance: **in-process transport** — upstream requests now use in-process fetch with connection reuse (pure transport latency p50 17 ms vs 83–90 ms for the old sh+curl subprocess shape), and no longer spawn two processes per request; panel serial fetching and background polling shed most of their overhead. **shell+curl remains a full automatic fallback**: a WAF challenge-page response immediately opens a 5-minute degrade window that routes everything through curl (guards against TLS-fingerprint differences), 3 consecutive network failures degrade for 2 minutes, and `XQ_TRANSPORT=curl|fetch` forces a mode. Anonymous seeding tries fetch first (falls back to the curl chain on older Node). The `debug` tool exposes transport state; offline QA keeps the curl control surface and gains 18 transport unit tests (fake fetch). DSH's process-wide proxy policy is inherited automatically via undici's global dispatcher.
 - **1.26.0** (2026-12-11)
   - Added: **xueqiu_kline precomputed summary** — the host now returns range, range change %, highest/lowest, MA5/10/20/60, daily-change std-dev and average volume directly, so the model cites the summary for trend questions instead of pulling up to 250 bars and computing by itself (much lower token cost, no arithmetic errors); rows structure unchanged, tool cards keep working.
   - Fixed: **xueqiu_quote drops pe_ttm/pb** — the batch endpoint never returns these fields (they were always-null false promises); description updated accordingly.
