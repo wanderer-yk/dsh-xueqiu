@@ -30,15 +30,27 @@ export default {
 
     function el(type, props, children) { return React.createElement(type, props, children) }
 
-    // ---- 指数轮询共享层（面板 20s/徽章 30s/指数条 30s 合并为单请求流）----
-    // 收益：同一组 4 指数的上游请求从每 20-30s ×3 份降为每 20s ×1 份（host 的 10s TTL 恰好不命中，
-    // 合并前三组件各自真实打满上游）。语义保持：页面隐藏暂停、回前台立即刷新（5s 节流防抖）、
-    // in-flight 去重（多订阅者同时回前台只打一次）、卸载退订（最后一个退订停表）。
-    // 实现是 pure-helpers 区的 makeIndexPoll 工厂（P1-B：依赖全注入，qa/client-pure.mjs 直测）。
+    // ---- 共享行情轮询层（P3：指数∪自选单请求流，服务面板/徽章/指数条三个消费面）----
+    // 符号表动态求值：指数 ∪ 自选（面板打开=全部自选，关闭=前 12 只——徽章速览只需 12）。
+    // 开市 20s 节拍；休市由 poll 层节流到 60s；页面隐藏暂停、回前台 5s 节流刷新、
+    // in-flight 去重、卸载退订（末位退订停表）。ui 在下方定义，getSymbols 惰性求值时已就绪。
     const INDEX_SYMBOLS = ['SH000001', 'SZ399001', 'SZ399006', 'SH000688']
-    const subscribeIndices = makeIndexPoll({
+    const INDEX_SET = {}
+    for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
+    const watchlistRef = { symbols: [] }   // 共享流与 add/remove 共读的自选表（开合面状态走 ui store）
+    // P3：启动即同步一次自选表——面板关闭时徽章/共享流也需要自选符号。watchlist.get
+    // 是本地 RPC（host 云端自动同步另有 10 分钟节流），不构成上游负担。
+    call('watchlist.get', {}).then(function (d) { watchlistRef.symbols = (d && d.symbols) || [] }).catch(function () { /* ignore */ })
+    const subscribeQuotes = makeIndexPoll({
       call: call,
-      symbols: INDEX_SYMBOLS,
+      getSymbols: function () {
+        const wl = watchlistRef.symbols
+        const cap = (typeof ui !== 'undefined' && ui && ui.open) ? wl.length : Math.min(wl.length, 12)
+        const out = INDEX_SYMBOLS.slice()
+        for (let i = 0; i < cap && i < wl.length; i++) if (!INDEX_SET[wl[i]]) out.push(wl[i])
+        return out.sort()   // 排序保证缓存 key 稳定（quote RPC 的 TTL key = 逗号串）
+      },
+      chunkSize: 40,
       interval: function (fn, ms) { return ctx.interval(fn, ms) },
       hidden: pageHidden,
       now: function () { return Date.now() },
@@ -55,7 +67,7 @@ export default {
     function useAOpen() {
       const ref = React.useRef(false)
       React.useEffect(function () {
-        return subscribeIndices(function (list, status) { ref.current = status === 5 || status === 6 })
+        return subscribeQuotes(function (list, status) { ref.current = status === 5 || status === 6 })
       }, [])
       return ref
     }
@@ -471,8 +483,8 @@ export default {
       }
     }
 
-    // 行情域：自选集（内部记账）+ 批量行情 + 价格闪烁 + 指数/开闭市（共享轮询层）+ 增删自选。
-    // mktSeq 只守护自选链（watchlist.get → quote）；指数走共享层无慢响应覆盖竞态。
+    // 行情域（P3）：全部行情数据来自共享流（指数∪自选），本 hook 只做消费与记账——
+    // 无自有轮询、无慢响应覆盖竞态（共享层 in-flight 去重 + 恒最新缓存）。
     function useWatchlistData(opts) {
       const setErr = opts.setErr
       const [watchlist, setWatchlist] = React.useState([])   // 只写状态：渲染层消费 quotes，此值仅供 add/remove 回写对齐
@@ -482,60 +494,63 @@ export default {
       const [flashDir, setFlashDir] = React.useState({})
       const [indices, setIndices] = React.useState([])
       const [marketOpen, setMarketOpen] = React.useState(true)
-      const mktSeq = React.useRef(0)   // 行情响应序号：慢响应晚到时丢弃，防旧数据覆盖新结果
-      // 指数与开闭市状态接共享轮询层（原与 watchlist/自选混在一个 Promise.all）：
-      // 三组件同源合一，且共享层数据恒为最新缓存、无慢响应覆盖竞态
+      // 订阅共享流：按指数/自选拆分；自选按 watchlistRef 顺序排列（上游按请求序返回，
+      // 而共享流符号表是排序后的，必须还原用户自选顺序）；无效/退市代码补占位行。
       React.useEffect(function () {
-        return subscribeIndices(function (list, status) {
-          setIndices(list)
+        return subscribeQuotes(function (list, status) {
+          const idxRows = []
+          const bySym = {}
+          for (let i = 0; i < list.length; i++) {
+            const q = list[i]
+            if (INDEX_SET[q.symbol]) idxRows.push(q)
+            else bySym[q.symbol] = q
+          }
+          setIndices(idxRows)
           setMarketOpen(status === 5 || status === 6)
+          const wl = watchlistRef.symbols
+          const rows = []
+          const dirs = {}
+          for (let i = 0; i < wl.length; i++) {
+            const s = wl[i]
+            const q = bySym[s] || { symbol: s }   // 批量行情整只丢弃无效/退市代码：补占位行（现价/涨跌 '--'，仍可删除/查详情）
+            rows.push(q)
+            if (q.current === null || q.current === undefined) continue
+            const prev = prevPrices.current[s]
+            if (prev !== undefined && q.current !== prev) dirs[s] = q.current > prev ? 1 : -1
+            prevPrices.current[s] = q.current
+          }
+          if (Object.keys(dirs).length) setFlashDir(dirs)
+          setQuotes(rows)
+          setErr('')
         })
       }, [])
+      // 初始/手动刷新：同步自选表（共享流符号表随之更新）+ 立即触发一轮拉取。
       function refreshMarket() {
-        const seq = ++mktSeq.current
         return call('watchlist.get', {}).then(function (wl0) {
           const wl = (wl0 && wl0.symbols) || []
-          if (seq !== mktSeq.current) return   // 已有更新的行情响应落地，丢弃本次
+          watchlistRef.symbols = wl
           setWatchlist(wl)
           setErr('')
-          if (!wl.length) return
-          return call('quote', { symbols: wl }).then(function (data) {
-            const list = (data && data.list) || []
-            // 批量行情会整只丢弃无效/退市代码：补占位行（现价/涨跌全 '--'，仍可删除/查详情），
-            // 否则"加进自选却凭空消失"没有任何反馈
-            const seen = {}
-            list.forEach(function (q) { seen[q.symbol] = 1 })
-            const missing = wl.filter(function (s) { return !seen[s] }).map(function (s) { return { symbol: s } })
-            const dirs = {}
-            list.forEach(function (q) {
-              if (q.current === null || q.current === undefined) return
-              const prev = prevPrices.current[q.symbol]
-              if (prev !== undefined && q.current !== prev) dirs[q.symbol] = q.current > prev ? 1 : -1
-              prevPrices.current[q.symbol] = q.current
-            })
-            if (seq !== mktSeq.current) return   // 批量行情慢于下一轮轮询时同样丢弃
-            if (Object.keys(dirs).length) setFlashDir(dirs)
-            setQuotes(list.concat(missing))
-          })
-        }).catch(function (e) {
-          if (seq !== mktSeq.current) return   // 过期响应的失败不得覆盖新一轮的状态/错误
-          setErr(String((e && e.message) || e))
-        })
+        }).catch(function (e) { setErr(String((e && e.message) || e)) })
+      }
+      function triggerQuotes() {
+        // 触发共享流立即拉一轮（add/remove/手动刷新后不等下一 tick；空自选时 poll 层直接跳过）
+        try { subscribeQuotes.trigger() } catch (e) { /* ignore */ }
       }
       function addWatch(symbol) {
         call('watchlist.add', { symbol: symbol }).then(function (data) {
-          setWatchlist((data && data.symbols) || [])
-          refreshMarket()
+          watchlistRef.symbols = (data && data.symbols) || watchlistRef.symbols
+          setWatchlist(watchlistRef.symbols)
+          triggerQuotes()
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
       function removeWatch(symbol) {
         call('watchlist.remove', { symbol: symbol }).then(function (data) {
-          // 作废在途行情轮询响应：其 watchlist.get 快照发出于删除之前（含已删行），
-          // 落地会把幽灵行带回来（旧实现靠下一轮轮询 ≤20s/60s 自愈，现在直接拦断）
-          ++mktSeq.current
-          setWatchlist((data && data.symbols) || [])
-          // 函数式更新：读闭包 quotes 是旧值，快速连删两只时第二响应会复活第一只已删行
+          // 直接更新共享流符号表并触发拉取：旧实现靠下一轮轮询 ≤20s/60s 自愈幽灵行，现在立即收敛
+          watchlistRef.symbols = (data && data.symbols) || watchlistRef.symbols
+          setWatchlist(watchlistRef.symbols)
           setQuotes(function (qs) { return qs.filter(function (q) { return q.symbol !== symbol }) })
+          triggerQuotes()
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
       return {
@@ -1386,32 +1401,31 @@ export default {
 
       React.useEffect(function () {
         let alive = true
-        // 指数部分接共享轮询层（原 30s 自有；面板/指数条同源，三合一省 2/3 上游请求）
-        const offIdx = subscribeIndices(function (list, status) {
+        // P3：全部数据接共享行情流（原徽章自有 30s watchlist+quote 轮询取消——
+        // 面板关、开市时上游请求 4/min → 共享流 3/min 内已含；休市另有 60s 节流）。
+        // top 12 按 watchlistRef 顺序还原（共享流符号表是排序后的）。
+        const offStream = subscribeQuotes(function (list, status) {
           if (!alive) return
-          setIdx(list)
+          const idxRows = []
+          const bySym = {}
+          for (let i = 0; i < list.length; i++) {
+            const q = list[i]
+            if (INDEX_SET[q.symbol]) idxRows.push(q)
+            else bySym[q.symbol] = q
+          }
+          const ordered = []
+          const wl = watchlistRef.symbols
+          for (let i = 0; i < wl.length && ordered.length < 12; i++) {
+            const q = bySym[wl[i]]
+            if (q) ordered.push(q)
+          }
+          setIdx(idxRows)
+          setTop(ordered)
           setMOpen(status === 5 || status === 6)
         })
-        function refresh() {
-          if (pageHidden()) return   // 页面隐藏时暂停徽章轮询
-          // 徽章主体：自选前 12 只（轮动素材 / 平铺内容）；自选为空回退指数
-          call('watchlist.get', {}).then(function (wl) {
-            if (!alive) return
-            const symbols = ((wl && wl.symbols) || []).slice(0, 12)
-            if (!symbols.length) { setTop([]); return }
-            return call('quote', { symbols: symbols }).then(function (data) {
-              if (alive) setTop((data && data.list) || [])
-            })
-          }).catch(function () { /* 静默失败：保留指数 */ })
-        }
-        function onVis() { if (!pageHidden()) refresh() }
-        refresh()
-        const stop = ctx.interval(refresh, 30000)
         const off = ui.subscribe(function () { force(function (x) { return x + 1 }) })
-        try { document.addEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
         return function () {
-          alive = false; if (stop) stop(); if (offIdx) offIdx(); off()
-          try { document.removeEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
+          alive = false; if (offStream) offStream(); off()
         }
       }, [])
 
@@ -1579,7 +1593,7 @@ export default {
       const [indices, setIndices] = React.useState([])
       React.useEffect(function () {
         // 指数条接入共享轮询层（原 30s 自有轮询；隐藏暂停/回前台刷新由共享层统一处理）
-        return subscribeIndices(function (list) { setIndices(list) })
+        return subscribeQuotes(function (list) { setIndices(list) })
       }, [])
       if (!indices.length) return null
       const kids = indices.map(function (q) {

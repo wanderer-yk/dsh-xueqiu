@@ -6,6 +6,7 @@ import { makeIndexPoll } from '../src/client/poll.js'
 import { makeUiStore } from '../src/client/ui-store.js'
 
 let pass = 0, fail = 0
+const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }   // 等完 in-flight 清理链（all→notify→catch→clear）
 function ok(cond, name, detail) {
   if (cond) { pass++; console.log('  ✅ ' + name) }
   else { fail++; console.log('  ❌ ' + name + (detail ? '  >> ' + String(detail).slice(0, 160) : '')) }
@@ -83,8 +84,8 @@ console.log('== makeIndexPoll（依赖全注入）==')
   ok(st.calls === 1, '首订阅立即拉取')
   const un2 = subscribe(() => got.push(['b']))
   ok(st.calls === 1, '未决期间第二订阅共享 in-flight（去重）')
-  st.resolve({ list: [1, 2], status: 5 })
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  st.resolve({ list: [{ symbol: 'X1' }, { symbol: 'X2' }], status: 5 })
+  await settle()
   ok(got.filter((x) => x[0] === 'a').length === 1 && got.filter((x) => x[0] === 'b').length === 1, '两订阅者均被通知（含 status）')
   ok(got[0][1].length === 2 && got[0][2] === 5, '通知载荷为 list+status')
   let replayed = 0
@@ -106,9 +107,9 @@ console.log('== makeIndexPoll（依赖全注入）==')
     listenVis: (fn) => { st.vis = fn; return () => {} },
   })
   const un = subscribe(() => {})
-  st.resolve({ list: [], status: 5 }); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  st.resolve({ list: [], status: 5 }); await settle()
   st.clock = 2000
-  st.tick(); st.resolve({ list: [], status: 5 }); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  st.tick(); st.resolve({ list: [], status: 5 }); await settle()
   ok(st.calls === 2, '可见时 tick 正常拉取')
   st.hidden = true
   st.tick()
@@ -134,10 +135,78 @@ console.log('== makeIndexPoll（依赖全注入）==')
     listenVis: () => () => {},
   })
   const un = subscribe(() => {})
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+  await settle()
   ok(st.calls === 1, '失败静默（不抛未捕获异常）')
   st.tick()
   ok(st.calls === 2, '失败后 inflight 已清，下轮 tick 重试')
+  un()
+}
+{
+  // T4: 动态符号表 getSymbols + 分片 + 去重排序（P3）
+  const st = { calls: [], resolvers: [] }
+  const symbolsRef = { list: ['B', 'A', 'B', 'C'] }
+  const subscribe = api.makeIndexPoll({
+    call: (action, args) => { st.calls.push(args.symbols); return new Promise((r) => st.resolvers.push(r)) },
+    getSymbols: () => symbolsRef.list,
+    chunkSize: 2,
+    interval: (fn) => () => {},
+    hidden: () => false,
+    now: () => 1000,
+    listenVis: () => () => {},
+  })
+  const got = []
+  const un = subscribe((list) => got.push(list.map((q) => q.symbol)))
+  await settle(); await Promise.resolve()
+  ok(JSON.stringify(st.calls) === JSON.stringify([['B', 'A'], ['C']]), 'getSymbols 去重保序 + 按 chunkSize=2 分片（排序由调用方 getSymbols 负责）', JSON.stringify(st.calls))
+  st.resolvers.forEach((r) => r({ list: st.calls.flat().map((s) => ({ symbol: s, current: 1 })), status: 5 }))
+  await settle()
+  ok(JSON.stringify(got[0]) === JSON.stringify(['B', 'A', 'C']), '多片结果去重拼接通知订阅者', JSON.stringify(got[0]))
+  un()
+}
+{
+  // T4b: trigger() 数据集变化立即拉取（不依赖 ticker 推进）
+  const st = { calls: 0, tick: null }
+  const subscribe = api.makeIndexPoll({
+    call: () => { st.calls++; return Promise.resolve({ list: [{ symbol: 'A', current: 1 }], status: 5 }) },
+    symbols: ['A'],
+    interval: (fn) => { st.tick = fn; return () => {} },
+    hidden: () => false,
+    now: () => 1000,
+    listenVis: () => () => {},
+  })
+  const un = subscribe(() => {})
+  ok(st.calls === 1, '订阅即拉取（前置）')
+  await settle()   // 等首次拉取结算（inflight 清理），否则 trigger 被去重挡下
+  subscribe.trigger()
+  ok(st.calls === 2, 'trigger() 立即拉取（无 inflight 时）')
+  un()
+}
+{
+  // T5: 休市节流——status 非 5/6 时 tick 间隔 <closedGapMs 不拉取；开市每 tick 都拉（P3）
+  const st = { calls: 0, tick: null, clock: 1000, resolve: null, status: 5 }
+  let pending = null
+  const subscribe = api.makeIndexPoll({
+    call: () => { st.calls++; return new Promise((r) => { st.resolve = r }) },
+    symbols: ['A'],
+    interval: (fn) => { st.tick = fn; return () => {} },
+    hidden: () => false,
+    now: () => st.clock,
+    listenVis: () => () => {},
+  })
+  const un = subscribe(() => {})
+  st.resolve({ list: [{ symbol: 'A' }], status: 5 }); await settle()
+  st.clock = 20000
+  st.tick(); st.resolve({ list: [{ symbol: 'A' }], status: 8 }); await settle()
+  ok(st.calls === 2, '开市每 tick 都拉取（status=5）')
+  st.clock = 21000   // 距上次拉取仅 1s，status=8（休市）
+  st.tick()
+  ok(st.calls === 2, '休市节流：间隔 <60s 不拉取')
+  st.clock = 81000   // >60s
+  st.tick(); st.resolve({ list: [{ symbol: 'A' }], status: null }); await settle()
+  ok(st.calls === 3, '休市间隔满 60s 恢复拉取')
+  st.clock = 81500   // 上次拉取 status=null（未知）→ 不节流，间隔仅 0.5s 也应拉取
+  st.tick(); st.resolve({ list: [{ symbol: 'A' }], status: null }); await settle()
+  ok(st.calls === 4, 'status 未知（null）不节流')
   un()
 }
 
