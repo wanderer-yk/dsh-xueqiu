@@ -313,6 +313,125 @@ function pickCloudPid(data) {
   return def ? (def.pid || def.id || def.portfolio_id || null) : null
 }
 
+// src/host/transport.js — 进程内 HTTP 传输工厂（fetch 优先，shell+curl 兜底）。
+// 动机（2026-12-11 性能复盘 P2，实测数据见 _knowledge_base 复盘报告）：
+//   旧路径每个请求 spawn sh+curl，链路耗时的 ~78% 花在进程启动（~21ms）与
+//   DNS/TCP/TLS 握手（~35-64ms）上；进程内 fetch 连接复用后，未命中单请求
+//   107-159ms → 25-75ms，且自动继承 DSH 的进程级代理策略（dsh-http-proxy 把
+//   代理装为 undici 全局 dispatcher，curl 子进程反而绕开它）。
+// 兜底与降级：fetch 是兜底风险项（undici 与 curl 的 TLS 指纹在部分出口 IP 上
+//   可能被上游 WAF 差别对待），因此——
+//   ① 响应体疑似 WAF 挑战页（HTML）→ 立即进入 5 分钟降级窗口，窗口内全部请求
+//      走 curl（本次请求由调用方重试链自然落到 curl）；
+//   ② fetch 连续 3 次抛错（网络层）→ 2 分钟降级窗口；
+//   ③ XQ_TRANSPORT=curl 环境变量强制走 curl（离线 QA 与排障用）。
+// 依赖全注入（fetchImpl/timeoutFn/now），qa/transport.mjs 用假 fetch 直测降级逻辑。
+
+// ---- 工厂：makeHttp({ fetchImpl, timeoutFn, now, userAgent }) ----
+// fetchImpl：宿主进程的全局 fetch（Node ≥18）；null = 无 fetch 环境，恒走 curl。
+function makeHttp(opts) {
+  opts = opts || {}
+  const now = opts.now || function () { return Date.now() }
+  const timeoutFn = opts.timeoutFn || function (fn, ms) { return setTimeout(fn, ms) }
+  const fetchImpl = opts.fetchImpl || null
+  const UA = opts.userAgent || ''
+  // 与 getJSON 的 WAF 判定同一组特征（HTML 挑战页 = cookie 种子不完整或指纹被识别）
+  const HTML_RE = /(<!DOCTYPE|<html[\s>]|<script[\s>]|<!--)/i
+  let degradeUntil = 0
+  let throwCount = 0
+
+  function forceMode() {
+    try {
+      const m = (typeof process !== 'undefined' && process.env && process.env.XQ_TRANSPORT) || ''
+      return (m === 'curl' || m === 'fetch') ? m : ''
+    } catch (e) { return '' }
+  }
+
+  // 是否可用进程内 fetch：有实现、未被强制 curl、不在降级窗口
+  function canFetch() {
+    if (!fetchImpl) return false
+    if (forceMode() === 'curl') return false
+    return now() >= degradeUntil
+  }
+
+  // 单次请求：返回响应文本（含 4xx/5xx 的 JSON 错误体——错误分类在 getJSON 层）。
+  // HTML 挑战页会标记降级但仍原样返回，由 getJSON 归类为 [waf] 走重播种链。
+  async function request(url, o) {
+    o = o || {}
+    const method = o.method || 'GET'
+    const headers = {
+      'User-Agent': UA,
+      'Referer': 'https://www.xueqiu.com/',
+      'Accept': 'application/json'
+    }
+    // 与 shell 路径同款消毒：引号/换行剥除（换行 = 新 header 行，防 header 注入）
+    if (o.cookie) headers.Cookie = String(o.cookie).replace(/['"\r\n]/g, '')
+    if (o.body) headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    const timeoutMs = o.timeoutMs || 12000
+    let text = ''
+    try {
+      let res
+      if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        res = await fetchImpl(url, { method: method, headers: headers, body: o.body || undefined, signal: AbortSignal.timeout(timeoutMs) })
+      } else {
+        // 老运行时无 AbortSignal.timeout：race 看门狗兜底（fetch 本体不再取消，可接受）
+        res = await new Promise(function (resolve, reject) {
+          const cancel = timeoutFn(function () { reject(new Error('fetch 超时(' + timeoutMs + 'ms)')) }, timeoutMs)
+          fetchImpl(url, { method: method, headers: headers, body: o.body || undefined }).then(
+            function (r) { try { cancel() } catch (e) { /* ignore */ } resolve(r) },
+            function (e) { try { cancel() } catch (e2) { /* ignore */ } reject(e) }
+          )
+        })
+      }
+      text = await res.text()
+    } catch (e) {
+      throwCount++
+      if (throwCount >= 3) degradeUntil = now() + 120000
+      throw new Error('fetch 失败: ' + String((e && e.message) || e))
+    }
+    if (HTML_RE.test(text.slice(0, 512))) {
+      degradeUntil = now() + 300000   // 5 分钟降级：疑似 TLS 指纹被 WAF 识别
+      throwCount = 0
+    } else {
+      throwCount = 0
+    }
+    return text
+  }
+
+  // 匿名种子：进程内 fetch 读 set-cookie（响应头 API 需 Node ≥19 的 getSetCookie；
+  // 缺失或失败返回 null，调用方落到既有 curl 播种链）。头组合与 curl 播种一致
+  // （浏览器导航指纹，见 plugin.js ensureCookie 注释）。
+  async function fetchSeed(url) {
+    if (!fetchImpl || typeof AbortSignal === 'undefined' || !AbortSignal.timeout) return null
+    try {
+      const res = await fetchImpl(url, {
+        headers: {
+          'User-Agent': UA,
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-User': '?1',
+          'Upgrade-Insecure-Requests': '1'
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8000)
+      })
+      if (res.headers && typeof res.headers.getSetCookie === 'function') return res.headers.getSetCookie()
+      return null
+    } catch (e) { return null }
+  }
+
+  return {
+    canFetch: canFetch,
+    request: request,
+    fetchSeed: fetchSeed,
+    // 观测：debug RPC 与单测用
+    state: function () { return { mode: canFetch() ? 'fetch' : 'curl-fallback', degradeUntil: degradeUntil, throwCount: throwCount } }
+  }
+}
+
 // src/host/plugin.js — dsh-xueqiu Host 插件入口（手写真源）。
 // 数据层组合：curl 传输 + cookie 播种 + 重试/缓存编排 + actions + 状态持久化 + RPC/工具注册。
 // 纯逻辑拆在 sibling 模块；本文件与模块一起由 scripts/gen-static.py 捆绑生成
@@ -335,6 +454,13 @@ export default {
     const DEFAULT_WATCHLIST = ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL']
 
     const state = { cookie: '' }
+    // P2 传输分发（2026-12-11）：进程内 fetch 优先（连接复用，DSH 代理策略自动继承），
+    // shell+curl 兜底。降级策略见 src/host/transport.js 头注释。
+    const http = makeHttp({
+      timeoutFn: function (fn, ms) { ctx.timeout(fn, ms) },
+      fetchImpl: (typeof fetch !== 'undefined') ? fetch : null,
+      userAgent: UA
+    })
     let watchlist = null
     let uiState = null
     // 可选登录态：粘贴浏览器 Cookie 后启用（云端自选股）。null = 匿名模式
@@ -434,6 +560,32 @@ export default {
         " -H 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8'" +
         " -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-User: ?1'" +
         " -H 'Upgrade-Insecure-Requests: 1'"
+      // P2：进程内 fetch 播种前置（零进程开销，连接随后复用）；拿不到 token 或
+      // fetchSeed 不可用（旧 Node/降级窗口）时落到下方既有 curl 播种链，行为不变。
+      // 注意：此处用块内局部 seen/pairs，不碰下方 curl 链的同名变量（曾因引用
+      // 后置 let 声明触发 TDZ，播种全挂——冷启动实测当场抓获）。
+      if (http.canFetch()) {
+        let fbSeen = {}
+        let fbPairs = []
+        for (let i = 0; i < seedUrls.length; i++) {
+          const setCookies = await http.fetchSeed(seedUrls[i])
+          if (!setCookies || !setCookies.length) continue
+          fbSeen = {}
+          fbPairs = []
+          for (let j = 0; j < setCookies.length; j++) {
+            const m = /^([^=;\s]+)=([^;]*)/.exec(String(setCookies[j]).trim())
+            if (m && !fbSeen[m[1]]) { fbSeen[m[1]] = true; fbPairs.push(m[1] + '=' + m[2]) }
+          }
+          if (fbSeen.xq_a_token) {
+            state.seedFailedAt = 0
+            if (!fbSeen.u) fbPairs.push('u=' + String(Date.now()) + String(Math.floor(Math.random() * 1e6)))
+            state.cookie = fbPairs.join('; ')
+            persistAnonCookie(state.cookie)
+            dbgEvent('seed-ok', 'via-fetch cookies=' + fbPairs.length)
+            return state.cookie
+          }
+        }
+      }
       let seen = {}
       let pairs = []
       for (let i = 0; i < seedUrls.length; i++) {
@@ -475,18 +627,30 @@ export default {
       return r
     }
 
+    // 传输分发：解析 cookie 后按可用性选路（fetch 优先，降级窗口/强制/无 fetch 环境走 shell）。
+    // cookie 的解析逻辑与登录态判定保持单一出处，两条传输拿到完全一致的 cookie。
     async function curl(url, opts) {
       opts = opts || {}
-      // 命令注入防御：URL 用单引号拼接进 shell 命令，而 encodeURIComponent 不转义单引号，
-      // 必须在此显式转义（与下方 body 的 %27 处理对齐）
-      url = String(url).replace(/'/g, '%27')
-      const shell = getShell()
-      if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
-      // 登录态优先：请求头用用户 Cookie；显式 cookie 参数（登录校验）最高；
-      // anonymous=true 强制匿名（cookie_expired 降级重试：公开数据不需要登录态）
       const cookie = opts.cookie !== undefined ? opts.cookie
         : (opts.anonymous || !login) ? await ensureCookie(false)
         : login.cookie
+      if (http.canFetch()) {
+        try {
+          return await http.request(url, { method: opts.method || 'GET', body: opts.body, cookie: cookie })
+        } catch (e) {
+          // fetch 失败（网络层/超时）：本次请求回退 curl 兜底；降级计数已在 transport 内累计
+          try { return await curlViaShell(url, cookie, opts) } catch (e2) { throw new Error(String((e2 && e2.message) || e2)) }
+        }
+      }
+      return curlViaShell(url, cookie, opts)
+    }
+
+    // shell+curl 兜底路径（原 curl() 实现，cookie 改为外部解析后传入）。
+    // URL 单引号转义/cookie 走 stdin 等注入防御在此层——fetch 层各有一份同语义消毒。
+    async function curlViaShell(url, cookie, opts) {
+      url = String(url).replace(/'/g, '%27')
+      const shell = getShell()
+      if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
       let cmd = CURL + " -s --max-time 12 -X " + (opts.method || 'GET') + " '" + url + "'"
       cmd += " -H 'User-Agent: " + UA + "'"
       cmd += " -H 'Referer: https://www.xueqiu.com/'"
@@ -1209,7 +1373,7 @@ export default {
       'ui.get': actUiGet, 'ui.set': actUiSet,
       debug: async function () {
         const st = sched.stats()
-        return { running: st.running, waiters: st.waiters, inflight: cache.inflightKeys(), cacheKeys: cache.size(), cookie: state.cookie ? 'set' : 'none', login: login ? ('uid=' + (login.uid || '?')) : 'anonymous', events: dbgRing.slice() }
+        return { running: st.running, waiters: st.waiters, inflight: cache.inflightKeys(), cacheKeys: cache.size(), cookie: state.cookie ? 'set' : 'none', login: login ? ('uid=' + (login.uid || '?')) : 'anonymous', transport: http.state(), events: dbgRing.slice() }
       }
     }
 

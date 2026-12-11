@@ -10,6 +10,10 @@ import { join } from 'node:path'
 if (!process.env.DSH_HOME) {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'xq-qa-home-'))
 }
+// 离线套件固定走 curl 兜底传输：注入的 shell 是各 QA 的控制面（若放行 fetch 会打真实
+// 网络且绕开全部脚本化断言）。fetch 路径由 CI 静态冒烟/E2E 真网络覆盖；传输层降级
+// 逻辑用假 fetch 单测（qa/transport.mjs）
+process.env.XQ_TRANSPORT = process.env.XQ_TRANSPORT || 'curl'
 
 export function loadPlugin() {
   const src = readFileSync(new URL('../dynamic/host.js', import.meta.url), 'utf8')

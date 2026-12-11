@@ -11,6 +11,7 @@ import { classifyError } from './classify.js'
 import { pickQuote, mapKline, mapPosts, mapKOL, mapFinance } from './normalize.js'
 import { decodeJwt, cookieJar, cleanCookieInput } from './jwt.js'
 import { stableStateDir, pickCloudPid } from './paths.js'
+import { makeHttp } from './transport.js'
 
 export default {
   inject: ['timer'],
@@ -27,6 +28,13 @@ export default {
     const DEFAULT_WATCHLIST = ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL']
 
     const state = { cookie: '' }
+    // P2 传输分发（2026-12-11）：进程内 fetch 优先（连接复用，DSH 代理策略自动继承），
+    // shell+curl 兜底。降级策略见 src/host/transport.js 头注释。
+    const http = makeHttp({
+      timeoutFn: function (fn, ms) { ctx.timeout(fn, ms) },
+      fetchImpl: (typeof fetch !== 'undefined') ? fetch : null,
+      userAgent: UA
+    })
     let watchlist = null
     let uiState = null
     // 可选登录态：粘贴浏览器 Cookie 后启用（云端自选股）。null = 匿名模式
@@ -126,6 +134,32 @@ export default {
         " -H 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8'" +
         " -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-User: ?1'" +
         " -H 'Upgrade-Insecure-Requests: 1'"
+      // P2：进程内 fetch 播种前置（零进程开销，连接随后复用）；拿不到 token 或
+      // fetchSeed 不可用（旧 Node/降级窗口）时落到下方既有 curl 播种链，行为不变。
+      // 注意：此处用块内局部 seen/pairs，不碰下方 curl 链的同名变量（曾因引用
+      // 后置 let 声明触发 TDZ，播种全挂——冷启动实测当场抓获）。
+      if (http.canFetch()) {
+        let fbSeen = {}
+        let fbPairs = []
+        for (let i = 0; i < seedUrls.length; i++) {
+          const setCookies = await http.fetchSeed(seedUrls[i])
+          if (!setCookies || !setCookies.length) continue
+          fbSeen = {}
+          fbPairs = []
+          for (let j = 0; j < setCookies.length; j++) {
+            const m = /^([^=;\s]+)=([^;]*)/.exec(String(setCookies[j]).trim())
+            if (m && !fbSeen[m[1]]) { fbSeen[m[1]] = true; fbPairs.push(m[1] + '=' + m[2]) }
+          }
+          if (fbSeen.xq_a_token) {
+            state.seedFailedAt = 0
+            if (!fbSeen.u) fbPairs.push('u=' + String(Date.now()) + String(Math.floor(Math.random() * 1e6)))
+            state.cookie = fbPairs.join('; ')
+            persistAnonCookie(state.cookie)
+            dbgEvent('seed-ok', 'via-fetch cookies=' + fbPairs.length)
+            return state.cookie
+          }
+        }
+      }
       let seen = {}
       let pairs = []
       for (let i = 0; i < seedUrls.length; i++) {
@@ -167,18 +201,30 @@ export default {
       return r
     }
 
+    // 传输分发：解析 cookie 后按可用性选路（fetch 优先，降级窗口/强制/无 fetch 环境走 shell）。
+    // cookie 的解析逻辑与登录态判定保持单一出处，两条传输拿到完全一致的 cookie。
     async function curl(url, opts) {
       opts = opts || {}
-      // 命令注入防御：URL 用单引号拼接进 shell 命令，而 encodeURIComponent 不转义单引号，
-      // 必须在此显式转义（与下方 body 的 %27 处理对齐）
-      url = String(url).replace(/'/g, '%27')
-      const shell = getShell()
-      if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
-      // 登录态优先：请求头用用户 Cookie；显式 cookie 参数（登录校验）最高；
-      // anonymous=true 强制匿名（cookie_expired 降级重试：公开数据不需要登录态）
       const cookie = opts.cookie !== undefined ? opts.cookie
         : (opts.anonymous || !login) ? await ensureCookie(false)
         : login.cookie
+      if (http.canFetch()) {
+        try {
+          return await http.request(url, { method: opts.method || 'GET', body: opts.body, cookie: cookie })
+        } catch (e) {
+          // fetch 失败（网络层/超时）：本次请求回退 curl 兜底；降级计数已在 transport 内累计
+          try { return await curlViaShell(url, cookie, opts) } catch (e2) { throw new Error(String((e2 && e2.message) || e2)) }
+        }
+      }
+      return curlViaShell(url, cookie, opts)
+    }
+
+    // shell+curl 兜底路径（原 curl() 实现，cookie 改为外部解析后传入）。
+    // URL 单引号转义/cookie 走 stdin 等注入防御在此层——fetch 层各有一份同语义消毒。
+    async function curlViaShell(url, cookie, opts) {
+      url = String(url).replace(/'/g, '%27')
+      const shell = getShell()
+      if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
       let cmd = CURL + " -s --max-time 12 -X " + (opts.method || 'GET') + " '" + url + "'"
       cmd += " -H 'User-Agent: " + UA + "'"
       cmd += " -H 'Referer: https://www.xueqiu.com/'"
@@ -901,7 +947,7 @@ export default {
       'ui.get': actUiGet, 'ui.set': actUiSet,
       debug: async function () {
         const st = sched.stats()
-        return { running: st.running, waiters: st.waiters, inflight: cache.inflightKeys(), cacheKeys: cache.size(), cookie: state.cookie ? 'set' : 'none', login: login ? ('uid=' + (login.uid || '?')) : 'anonymous', events: dbgRing.slice() }
+        return { running: st.running, waiters: st.waiters, inflight: cache.inflightKeys(), cacheKeys: cache.size(), cookie: state.cookie ? 'set' : 'none', login: login ? ('uid=' + (login.uid || '?')) : 'anonymous', transport: http.state(), events: dbgRing.slice() }
       }
     }
 
