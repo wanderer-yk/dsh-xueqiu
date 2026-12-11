@@ -166,7 +166,7 @@ R=$(ev '(function(){var b=document.querySelector(".xq-badge");return b.style.lef
 [ "$R" = '"MOVED"' ] && pass "拖拽位置样式生效" || fail "拖拽未生效 ($R)"
 # 持久化断言（强）：拖拽把 badgePos 从预设 (420,160) 挪走——只查"是对象"会被 rpc 预设值骗过
 RAW_UG=$(rpc '{"action":"ui.get","args":{}}')
-P=$(printf '%s' "$RAW_UG" | grep -o '"badgePos":{"x":[0-9-]*,"y":[0-9-]*}' | sed 's/[^0-9,-]//g')
+P=$(printf '%s' "$RAW_UG" | grep -o '"badgePos":{"x":[0-9.-]*,"y":[0-9.-]*}' | sed 's/[^0-9,.-]//g')
 PX=${P%,*}; PY=${P#*,}
 if [ -n "$PX" ] && { [ "$PX" -ne 420 ] || [ "$PY" -ne 160 ]; } 2>/dev/null; then
   pass "位置已持久化并移出预设点 ($PX,$PY)"

@@ -179,6 +179,11 @@ console.log('== makeIndexPoll（依赖全注入）==')
   await settle()   // 等首次拉取结算（inflight 清理），否则 trigger 被去重挡下
   subscribe.trigger()
   ok(st.calls === 2, 'trigger() 立即拉取（无 inflight 时）')
+  // in-flight 期间 trigger 不再静默丢弃：标记 pending，结算后自动补拉（P3 水合时序）
+  subscribe.trigger()
+  subscribe.trigger()   // 重复标记合并为一次补拉
+  await settle()
+  ok(st.calls === 3, 'in-flight 期间 trigger → 结算后补拉一次（pending 合并）')
   un()
 }
 {

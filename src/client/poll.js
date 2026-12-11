@@ -16,7 +16,7 @@ export function makeIndexPoll(deps) {
   const chunkSize = deps.chunkSize || 40
   const closedGapMs = deps.closedGapMs || 60000
   const listenVis = deps.listenVis || function () { return function () { /* 无可见性源 */ } }
-  const st = { subs: new Set(), timer: null, data: null, status: null, at: 0, inflight: null, visOn: false, visOff: null, closed: false }
+  const st = { subs: new Set(), timer: null, data: null, status: null, at: 0, inflight: null, visOn: false, visOff: null, closed: false, pending: false }
 
   function symbolsNow() {
     const s = deps.getSymbols ? deps.getSymbols() : (deps.symbols || [])
@@ -51,7 +51,12 @@ export function makeIndexPoll(deps) {
       st.at = now()
       st.closed = status !== null && status !== undefined && status !== 5 && status !== 6
       st.subs.forEach(function (fn) { try { fn(list, status) } catch (e) { /* 单个订阅者异常不殃及池 */ } })
-    }).catch(function () { /* 静默：保留上次数据，下个 tick 重试 */ }).then(function () { st.inflight = null })
+    }).catch(function () { /* 静默：保留上次数据，下个 tick 重试 */ }).then(function () {
+      st.inflight = null
+      // P3：in-flight 期间的 trigger 不再静默丢弃——结算后立即补一轮（水合把自选
+      // 并入符号表的时机晚于首次拉取时，否则徽章/面板自选区空窗最长 20s）
+      if (st.pending) { st.pending = false; if (st.subs.size && !hidden()) fetch() }
+    })
     return st.inflight
   }
 
@@ -67,7 +72,9 @@ export function makeIndexPoll(deps) {
   }
 
   function trigger() {
-    if (st.subs.size && !hidden() && !st.inflight) fetch()
+    if (!st.subs.size || hidden()) return
+    if (st.inflight) { st.pending = true; return }   // 在飞：标记结算后补拉（不再静默丢弃）
+    fetch()
   }
 
   function subscribe(fn) {
