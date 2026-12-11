@@ -166,6 +166,9 @@ function classifyError(data) {
 }
 
 // src/host/normalize.js — 上游响应 → 面板/工具消费的字段子集（白名单式裁剪）。
+// nz 必须显式导入：P4 前靠 gen-static 拼接共享作用域侥幸成立，src/index.js 改再导出后
+// 各模块为独立 ESM 作用域，漏 import 直接 'nz is not defined'（CI 冒烟当场抓获）。
+
 
 function pickQuote(q) {
   if (!q) return null
