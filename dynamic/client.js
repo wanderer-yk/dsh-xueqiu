@@ -1134,21 +1134,24 @@ return {
       function refreshContent() {
         const my = ++hotSeq.current
         const market = hotMarketRef.current   // 读当前市场（轮询闭包防 stale）
-        Promise.all([
-          call('hot', { market: market, size: 10 }),
-          call('news', { count: 20 })
-        ]).then(function (res) {
+        // 热榜/快讯独立结算（2026-12-11）：旧实现 Promise.all 一边拒绝全弃——快讯被上游
+        // 拒绝匿名访问（10022 用户未登录）时热榜数据被连带清空，热榜 tab 永远空白。
+        // 单边失败保留另一边与各自的旧数据；仅双边都失败才报错。
+        const hotP = call('hot', { market: market, size: 10 }).catch(function () { return null })
+        const newsP = call('news', { count: 20 }).catch(function () { return null })
+        Promise.all([hotP, newsP]).then(function (res) {
           if (hotSeq.current !== my) return   // 期间用户切了市场/触发过手动刷新/翻页中：丢弃旧响应
-          setHot((res[0] && res[0].list) || [])
-          const items = (res[1] && res[1].items) || []
-          newsRef.current = items
-          setNews(items)
-          setNewsMore(false)
-          setNewsNoMore(false)
+          const h = res[0], n = res[1]
+          if (!h && !n) { setErr('热榜与快讯加载失败（会自动重试；持续失败可在面板「登录」后解除限制）'); return }
+          if (h) setHot(h.list || [])
+          if (n) {
+            const items = n.items || []
+            newsRef.current = items
+            setNews(items)
+            setNewsMore(false)
+            setNewsNoMore(false)
+          }
           setErr('')
-        }).catch(function (e) {
-          if (hotSeq.current !== my) return   // 过期响应的失败不得覆盖新一轮的状态/错误
-          setErr(String((e && e.message) || e))
         })
       }
       // 市场切换：立即更新选中态并单独拉取（不等下一轮轮询）；同样受 hotSeq 守护
