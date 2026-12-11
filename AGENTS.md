@@ -2,8 +2,9 @@
 
 ## 项目要点（改代码前必读）
 
-- **单一真源**：手写源只有 `src/host/*.js` 与 `src/client/*.js`（入口 `plugin.js`）。
-  `src/index.js`、`src/client/index.js`、`dynamic/*` 是生成产物，**禁止手改**。
+- **单一真源**：手写源只有 `src/host/*.js` 与 `src/client/*.js`（入口 `plugin.js`），
+  以及 `src/index.js`（host 静态入口，两行再导出）。生成物三个——`src/client/index.js`
+  （含 vendored KLineChart）、`dynamic/host.js`、`dynamic/client.js`——**禁止手改**。
 - 改完真源必须 `npm run generate` 重新生成；`check:fast` 第一步校验 drift。
 - 质量关卡：`npm run check`（全量）/ `npm run check:fast`（快速）。细节见 `docs/RELEASE.md`。
 
@@ -27,4 +28,4 @@
 ## 提交规范
 
 - Conventional commits：`fix:` / `feat:` / `refactor:` / `docs:` / `fix(ci):` / `chore:`。
-- 生成物（dynamic/*、src/index.js、src/client/index.js）随真源改动一并提交。
+- 生成物（dynamic/*、src/client/index.js）随真源改动一并提交；`src/index.js` 是手写再导出。

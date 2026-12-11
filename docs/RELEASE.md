@@ -14,10 +14,13 @@
 ## 三层防护（现状）
 
 1. **源码单一真源** — `src/host/*.js` 与 `src/client/*.js`（真 ESM 模块）是唯一手写源，
-   `scripts/gen-static.py` 是迷你 bundler（拓扑排序 + 剥 import/export 拼接单作用域），
-   从同一批模块生成四个安装形态产物：`dynamic/host.js`、`dynamic/client.js`（函数体）、
-   `src/index.js`（单文件 ESM）、`src/client/index.js`（__ModuleLoader__ 工厂 + vendored
-   KLineChart）。发布前 `--check` 校验无 drift；bundler 同时强制模块约束（import 仅
+   `scripts/gen-static.py` 是迷你 bundler（拓扑排序 + 剥 import/export 拼接单作用域）。
+   生成物三个：`dynamic/host.js`、`dynamic/client.js`（函数体，动态/开发形态 + qa 直测）、
+   `src/client/index.js`（__ModuleLoader__ 工厂 + vendored KLineChart，静态 client bundle）。
+   host 静态入口 `src/index.js` 是手写两行再导出（`export { default } from './host/plugin.js'`）
+   ——宿主加载的是普通 ESM，无打包变换即无形态漂移（2026-12 P4 起 v1.7.0 类 host 双形态
+   事故面从结构上消失；`qa/unit.mjs --static` 全套重跑相应退役为 `qa/host-entry.mjs`
+   入口形态检查）。发布前 `--check` 校验无 drift；bundler 同时强制模块约束（import 仅
    相对单行具名 / 跨模块顶层不重名 / import 名存在性），违规即失败。
    动态/静态差异（样式注入与 RPC 传输）由源码内**运行时接缝**（`typeof styles` /
    `typeof host` 判定）处理，生成器不做语义文本替换。
@@ -26,8 +29,8 @@
    ```
    模块化反转（2026-10）的动机：手写源成为真 ESM 后，qa 直接 import 直测
    （`qa/cache.mjs`、`qa/client-pure.mjs` 等不再做标记区/花括号提取），编辑器跳转与
-   重构可用；`qa/unit.mjs --static` 把整套单测对静态形态再跑一遍，包装层回归
-   （v1.7.0 类「动态好、静态崩」）在离线阶段即被拦截。
+   重构可用；host 静态入口为再导出后，形态漂移面收敛——`qa/host-entry.mjs` 断言入口
+   可达且插件面完整（原 `unit.mjs --static` 全套重跑退役，省 60s/次）
 
 2. **静态冒烟关卡** — `scripts/static-smoke.sh` 在隔离 `DSH_HOME` 临时目录里
    走完整用户路径：`dsh plugin add` → `--dump-config` → 真实启动 → boot 清单 → bundle 格式

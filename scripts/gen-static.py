@@ -126,13 +126,6 @@ dynamic_host = (
     + (host_deps + '\n\n' if host_deps else '')
     + swap_default(host_entry, 'return {', 'host') + '\n'
 )
-static_host = (
-    '// ' + GEN_NOTE + '\n'
-    '// 静态安装形态：单文件 ESM（`dsh plugin add` / bundle 层直接 import），与 dynamic/ 同源。\n'
-    + (host_deps + '\n\n' if host_deps else '')
-    + host_entry + '\n'
-)
-
 # ---- client 两形态 ----
 client_deps, client_entry = bundle(CLIENT_ENTRY)
 dynamic_client = (
@@ -180,7 +173,6 @@ for needle in ('typeof styles', "typeof host !== 'undefined'", '/xq-rpc', "requi
 
 targets = {
     root / 'dynamic/host.js': dynamic_host,
-    root / 'src/index.js': static_host,
     root / 'dynamic/client.js': dynamic_client,
     root / 'src/client/index.js': static_client,
 }
@@ -200,4 +192,4 @@ if drift:
         die('生成物与 src/ 模块不同步: ' + ', '.join(drift) + ' — 运行 python3 scripts/gen-static.py')
     print('OK (已重新生成: ' + ', '.join(drift) + ')')
 else:
-    print('OK: 四个生成物与 src/ 模块完全同步')
+    print('OK: 三个生成物与 src/ 模块完全同步')

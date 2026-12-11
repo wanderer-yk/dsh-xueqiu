@@ -40,7 +40,7 @@ jobs:
       - name: Offline unit tests (mock shell, no network)
         run: |
           node qa/unit.mjs
-          node qa/unit.mjs --static
+          node qa/host-entry.mjs
           node qa/cookie.mjs
           node qa/edge.mjs
           node qa/regress-v1228.mjs
@@ -97,7 +97,7 @@ jobs:
       - name: Offline unit tests (mock shell, no network)
         run: |
           node qa/unit.mjs
-          node qa/unit.mjs --static
+          node qa/host-entry.mjs
           node qa/cookie.mjs
           node qa/edge.mjs
           node qa/regress-v1228.mjs
