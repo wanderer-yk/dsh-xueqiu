@@ -672,9 +672,28 @@ exports.default = {
     const INDEX_SET = {}
     for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
     const watchlistRef = { symbols: [] }   // 共享流与 add/remove 共读的自选表（开合面状态走 ui store）
-    // P3：启动即同步一次自选表——面板关闭时徽章/共享流也需要自选符号。watchlist.get
-    // 是本地 RPC（host 云端自动同步另有 10 分钟节流），不构成上游负担。
-    call('watchlist.get', {}).then(function (d) { watchlistRef.symbols = (d && d.symbols) || [] }).catch(function () { /* ignore */ })
+    // P3：自选表水合 + 低频对账。watchlist.get 是本地 RPC（host 云端自动同步另有
+    // 10 分钟节流）。水合失败重试（apply 早期 RPC 可能早于 /xq-rpc 就绪）；符号表
+    // 变化即触发共享流拉一轮（否则要等 ≤20s 的下一 tick，徽章/面板空窗）；60s 对账
+    // 兜住云端镜像与跨端变化（原徽章 30s 轮询的传播职责）。
+    function syncWatchlist() {
+      return call('watchlist.get', {}).then(function (d) {
+        const wl = (d && d.symbols) || []
+        const changed = wl.length !== watchlistRef.symbols.length || wl.some(function (s, i) { return watchlistRef.symbols[i] !== s })
+        if (!changed) return
+        watchlistRef.symbols = wl
+        try { subscribeQuotes.trigger() } catch (e) { /* 流未订阅时忽略 */ }
+      }).catch(function () { /* 静默：下一轮对账重试 */ })
+    }
+    let hydrateTries = 0
+    function hydrateWatchlist() {
+      syncWatchlist().then(function () {
+        if (watchlistRef.symbols.length || ++hydrateTries > 10) return
+        ctx.timeout(hydrateWatchlist, 2000 + hydrateTries * 1500)
+      })
+    }
+    hydrateWatchlist()
+    ctx.interval(syncWatchlist, 60000)
     const subscribeQuotes = makeIndexPoll({
       call: call,
       getSymbols: function () {

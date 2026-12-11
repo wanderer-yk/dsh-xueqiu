@@ -165,12 +165,13 @@ sleep 3   # saveUi 800ms debounce + ui.set 往返
 R=$(ev '(function(){var b=document.querySelector(".xq-badge");return b.style.left&&b.style.left!==""?"MOVED":"NOT"})()')
 [ "$R" = '"MOVED"' ] && pass "拖拽位置样式生效" || fail "拖拽未生效 ($R)"
 # 持久化断言（强）：拖拽把 badgePos 从预设 (420,160) 挪走——只查"是对象"会被 rpc 预设值骗过
-P=$(rpc '{"action":"ui.get","args":{}}' | grep -o '"badgePos":{"x":[0-9-]*,"y":[0-9-]*}' | sed 's/[^0-9,-]//g')
+RAW_UG=$(rpc '{"action":"ui.get","args":{}}')
+P=$(printf '%s' "$RAW_UG" | grep -o '"badgePos":{"x":[0-9-]*,"y":[0-9-]*}' | sed 's/[^0-9,-]//g')
 PX=${P%,*}; PY=${P#*,}
 if [ -n "$PX" ] && { [ "$PX" -ne 420 ] || [ "$PY" -ne 160 ]; } 2>/dev/null; then
   pass "位置已持久化并移出预设点 ($PX,$PY)"
 else
-  fail "位置未持久化/未移动 (host=$P 预设=420,160)"
+  fail "位置未持久化/未移动 (host=$P 预设=420,160 raw=${RAW_UG:0:180})"
 fi
 
 # ---- 3. ⤡ 调宽 + 双击复位 ----
