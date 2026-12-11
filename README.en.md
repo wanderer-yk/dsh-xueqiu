@@ -135,6 +135,10 @@ The data layer is defended in depth — safe to leave open for hours:
 
 ## Changelog
 
+- **1.25.2** (2026-12-11)
+  - Fix: **hot list no longer poisoned by news failures** — `refreshContent` used one `Promise.all`: when news is rejected upstream for anonymous access (`10022 not logged in`), the hot-list result was discarded with it, leaving the hot tab permanently empty. Both now settle independently; a single-sided failure keeps the other side and their previous data, and an error is shown only when both fail.
+  - Fix (CI): **ended a 48-day red streak** — ① every `@deepseek-ai/dsh` version is a prerelease; CI resolved the bare package name as range `*` (which matches no prerelease) causing `ETARGET`; now installs via the explicit `@latest` dist-tag; ② `qa/state-paths.mjs` absolute-path detection now accepts Windows drive-letter/UNC paths — the Windows job runs again and the 6 gates it used to skip are back.
+  - Added: **release gate step 0** — HEAD CI must be success before any release (1.25.1 shipped during the red streak with effectively zero smoke/E2E gating); browser-e2e ran its full flow (badge drag/resize/panel/clamp) for the first time since 2026-10-23.
 - **1.25.1** (2026-12-10)
   - Fix: **Desktop app panel always 403 (issues #3/#5)** — the desktop `forwardWebRequest` strips Origin/Referer/Sec-Fetch-Site before forwarding, leaving only Host + `Sec-Fetch-Mode: cors`, which always hit the `/xq-rpc` fence's "no Origin → reject" rule ("web works, desktop broken"). The forwarded signature is now allow-listed: browsers cannot forge it on cross-site POSTs (Origin is mandatory); bare curl (no sec-fetch-mode), spoofed mixed headers (any origin header present) and non-loopback hosts still get 403. Six new cases in `qa/fence.mjs`.
   - Refactor: **modularization inversion** — hand-written ESM true sources under `src/{host,client}/*.js`; `gen-static.py` assembles the four install artifacts via topological bundling (see docs/RELEASE.md); qa suites now import the sources directly.

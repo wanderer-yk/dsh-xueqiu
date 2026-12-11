@@ -199,6 +199,10 @@ dsh-xueqiu/
 
 ## 📋 更新日志
 
+- **1.25.2**（2026-12-11）
+  - 修复：**热榜不再被快讯拖垮**——`refreshContent` 原 `Promise.all` 一边拒绝全弃：快讯被上游拒绝匿名访问（`10022 用户未登录`）时热榜数据被连带清空，热榜 tab 永远空白。现两边独立结算：单边失败保留另一边与各自旧数据，仅双边都失败才报错。
+  - 修复（CI）：**终结 48 天连红**——① `@deepseek-ai/dsh` 全部版本均为 prerelease，CI 裸包名被按范围 `*` 解析（不匹配 prerelease）致 `ETARGET`，改显式 `@latest` dist-tag 解析；② `qa/state-paths.mjs` 绝对路径判定兼容 Windows 盘符/UNC，Windows job 恢复执行、此前被中断的 6 个关卡全部回归。
+  - 新增：**发布第 0 步硬关卡**——HEAD 的 CI 必须 success，红灯禁止发版（1.25.1 曾在连红期间发布，冒烟/E2E 门禁实际为零）；browser-e2e 自 2026-10-23 以来首次真实跑通全流程（徽章拖拽/调宽/面板/越屏钳制）。
 - **1.25.1**（2026-12-10）
   - 修复：**桌面 App 面板 100% 403（issue #3/#5）**——桌面端 `forwardWebRequest` 转发前抹掉 Origin/Referer/Sec-Fetch-Site，只留 Host + `Sec-Fetch-Mode: cors`，恰好命中 `/xq-rpc` 栅栏「无 Origin 一律拒绝」，导致"网页版正常、桌面版全废"。现对该转发签名单独放行：浏览器跨站 POST 必带 Origin，无法伪造此签名；裸 curl（无 sec-fetch-mode）、伪造混合头（带任一来源头）、非回环 Host 均仍 403。`qa/fence.mjs` 新增 6 用例覆盖放行与伪造/降级路径。
   - 重构：**模块化反转**——`src/{host,client}/*.js` 手写 ESM 真源入库，`gen-static.py` 拓扑排序拼装生成四个安装形态产物（详见 docs/RELEASE.md），qa 直接 import 直测。
