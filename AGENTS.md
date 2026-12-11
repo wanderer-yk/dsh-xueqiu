@@ -18,8 +18,8 @@
 1. **确认上一个 tag**：`git tag --sort=-v:refname | head -1`，看 `git log <tag>..HEAD --oneline`
    决定 bump（无 feat → patch；含 feat/大重构 → minor）。changelog 只维护
    `README.md`「📋 更新日志」与 `README.en.md`「## Changelog」两节（无独立 CHANGELOG 文件）。
-   **前置硬关卡（2026-12-11 起）：HEAD 的 CI 必须绿**（`gh run list --limit 3` 应全 success），
-   红灯禁止发版——v1.25.1 曾在 CI 连红 48 天期间发布，冒烟/E2E 门禁实际为零。
+   **前置硬关卡（2026-12-11 起）：HEAD 的 CI 必须绿**（`gh run list --limit 1` 应 success；
+   历史 commit 的红灯不追溯）——v1.25.1 曾在 CI 连红 48 天期间发布，冒烟/E2E 门禁实际为零。
 2. **提交修复/功能**，然后更新 README 两份更新日志 + `npm version x.y.z --no-git-tag-version`，
    `git commit -m "chore: release vX.Y.Z"`。
 3. **附注 tag 并推送**：

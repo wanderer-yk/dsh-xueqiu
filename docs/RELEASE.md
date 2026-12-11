@@ -49,9 +49,9 @@
 
 ## 发布 checklist
 
-0. **CI 必须绿（2026-12-11 起，硬关卡）**——上一个 commit 的 `check` workflow 必须 success
-   （`gh run list --limit 3`），红灯时禁止发版：v1.25.1 曾在 CI 连红 48 天期间发布，
-   期间冒烟/E2E 门禁实际为零。修复红灯比解释为什么没测住便宜得多。
+0. **CI 必须绿（2026-12-11 起，硬关卡）**——HEAD commit 的 `check` workflow 必须 success
+   （`gh run list --limit 1` 看 HEAD；历史 commit 的红灯不追溯）：v1.25.1 曾在 CI 连红
+   48 天期间发布，期间冒烟/E2E 门禁实际为零。修复红灯比解释为什么没测住便宜得多。
 1. 改代码：只改 `src/{host,client}/*.js`（手写 ESM 真源，2026-10 模块化反转起取代旧 dynamic/ 直改），然后 `npm run generate` 重新生成四形态
 2. 动态模式自测（cordis define/run + 浏览器）
 3. `npm run check`（**发版人本地 strict 数据关**——CI 数据中心出口 IP 恒被雪球拦截，tag CI 只验证结构关卡 1-5/7 + 离线套件；赶时间可先 `check:fast`，但发版前必须在未被风控拦截的网络跑一次全量）
