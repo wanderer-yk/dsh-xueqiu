@@ -199,6 +199,11 @@ dsh-xueqiu/
 
 ## 📋 更新日志
 
+- **1.26.0**（2026-12-11）
+  - 新增：**xueqiu_kline 摘要预计算**——host 直接返回区间起止/区间涨跌%/最高/最低/MA5·10·20·60/日涨跌标准差/均量，模型趋势类问题引用 summary 即可，不再整段拉 250 根自行计算（单次调用 token 显著下降，结果也不再依赖模型心算）；rows 结构不变，工具卡片图表兼容。
+  - 修复：**xueqiu_quote 剔除 pe_ttm/pb**——批量接口不返回这两个字段（恒 null 的假承诺），描述同步修正。
+  - 修复：**xueqiu_news 匿名明确引导**——上游拒绝匿名访问（10022），新增 login_required 分类（免掉无效重试链），工具返回 `{loginRequired:true}` 与登录指引而非裸错误；README 免登录范围改为事实（快讯需登录）。
+  - 修复：xueqiu_search 描述删除拼音承诺（上游已不支持）；6 工具描述总体精简（每请求 schema 税下降）。
 - **1.25.2**（2026-12-11）
   - 修复：**热榜不再被快讯拖垮**——`refreshContent` 原 `Promise.all` 一边拒绝全弃：快讯被上游拒绝匿名访问（`10022 用户未登录`）时热榜数据被连带清空，热榜 tab 永远空白。现两边独立结算：单边失败保留另一边与各自旧数据，仅双边都失败才报错。
   - 修复（CI）：**终结 48 天连红**——① `@deepseek-ai/dsh` 全部版本均为 prerelease，CI 裸包名被按范围 `*` 解析（不匹配 prerelease）致 `ETARGET`，改显式 `@latest` dist-tag 解析；② `qa/state-paths.mjs` 绝对路径判定兼容 Windows 盘符/UNC，Windows job 恢复执行、此前被中断的 6 个关卡全部回归。

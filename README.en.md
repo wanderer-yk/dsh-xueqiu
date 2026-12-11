@@ -135,6 +135,11 @@ The data layer is defended in depth — safe to leave open for hours:
 
 ## Changelog
 
+- **1.26.0** (2026-12-11)
+  - Added: **xueqiu_kline precomputed summary** — the host now returns range, range change %, highest/lowest, MA5/10/20/60, daily-change std-dev and average volume directly, so the model cites the summary for trend questions instead of pulling up to 250 bars and computing by itself (much lower token cost, no arithmetic errors); rows structure unchanged, tool cards keep working.
+  - Fixed: **xueqiu_quote drops pe_ttm/pb** — the batch endpoint never returns these fields (they were always-null false promises); description updated accordingly.
+  - Fixed: **xueqiu_news clear guidance for anonymous callers** — upstream rejects anonymous access (10022); new login_required classification skips the useless retry chain and the tool returns `{loginRequired:true}` with login guidance instead of a raw error; README login scope now states the facts (news requires login).
+  - Fixed: xueqiu_search description no longer claims pinyin support (upstream dropped it); all six tool descriptions slimmed (lower per-request schema tax).
 - **1.25.2** (2026-12-11)
   - Fix: **hot list no longer poisoned by news failures** — `refreshContent` used one `Promise.all`: when news is rejected upstream for anonymous access (`10022 not logged in`), the hot-list result was discarded with it, leaving the hot tab permanently empty. Both now settle independently; a single-sided failure keeps the other side and their previous data, and an error is shown only when both fail.
   - Fix (CI): **ended a 48-day red streak** — ① every `@deepseek-ai/dsh` version is a prerelease; CI resolved the bare package name as range `*` (which matches no prerelease) causing `ETARGET`; now installs via the explicit `@latest` dist-tag; ② `qa/state-paths.mjs` absolute-path detection now accepts Windows drive-letter/UNC paths — the Windows job runs again and the 6 gates it used to skip are back.
