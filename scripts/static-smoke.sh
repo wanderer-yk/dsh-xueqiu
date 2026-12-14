@@ -197,8 +197,11 @@ fi
 
 # ---- 6. RPC 真实数据 ----
 say "-- 6/7 /xq-rpc 行情"
-# v1.22.8 起 Origin 必须存在且同源（浏览器对同源 POST 必带 Origin）——模拟真实浏览器调用
-QUOTE=$(curl -s -m 30 -X POST "http://127.0.0.1:$PORT/xq-rpc$AUTH" -H 'Content-Type: application/json' -H "Origin: http://127.0.0.1:$PORT" -d '{"action":"quote","args":{"symbols":"SH600519"}}')
+# v1.22.8 起 Origin 必须存在且同源（浏览器对同源 POST 必带 Origin）——模拟真实浏览器调用。
+# 鉴权走 cookie jar（gate 3.5 已消费单次 token 种 cookie）——2026-12-14 起新版 dsh 的
+# query token 消费后即死，这里再带 AUTH query 必 unauthorized（当日本地+CI 全挂实证；
+# 旧版允许 query token 复用，故此前一直绿）
+QUOTE=$(curl -s -m 30 -b "$JAR" -X POST "http://127.0.0.1:$PORT/xq-rpc" -H 'Content-Type: application/json' -H "Origin: http://127.0.0.1:$PORT" -d '{"action":"quote","args":{"symbols":"SH600519"}}')
 if [[ "$QUOTE" == *'"ok":true'* ]]; then
   pass "RPC 返回真实行情"
 elif [ "$SMOKE_LIVE" = "warn" ] && [[ "$QUOTE" == *'[seed_blocked]'* || "$QUOTE" == *'[cookie_expired]'* || "$QUOTE" == *'[waf]'* || "$QUOTE" == *'[empty'* || "$QUOTE" == *'[rate_limited]'* || "$QUOTE" == *'[network]'* ]]; then
@@ -210,12 +213,12 @@ fi
 
 # ---- 7. 栅栏 ----
 say "-- 7/7 同源栅栏"
-if [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/xq-rpc$AUTH" -H 'Origin: http://evil.example' -d '{}')" = "403" ]; then
+if [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -X POST "http://127.0.0.1:$PORT/xq-rpc" -H 'Origin: http://evil.example' -d '{}')" = "403" ]; then
   pass "恶意 Origin 被 403"
 else
   fail "栅栏未拦截跨源请求"
 fi
-if [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/xq-rpc$AUTH" -H 'Content-Type: application/json' -d '{}')" = "403" ]; then
+if [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -X POST "http://127.0.0.1:$PORT/xq-rpc" -H 'Content-Type: application/json' -d '{}')" = "403" ]; then
   pass "无 Origin 直调被 403（v1.22.8 起要求 Origin 必须存在）"
 else
   fail "无 Origin 直调未被拦截"
