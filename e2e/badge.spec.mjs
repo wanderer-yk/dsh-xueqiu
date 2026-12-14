@@ -1,18 +1,24 @@
-// 徽章核心断言（试点）—— 迁移自 scripts/browser-interact.sh 第 1/2/5 节。
-// 架构：fixture.mjs 提供自动遮罩处理与 rpc helper（参照 left0ver/dsh-file-review）。
-import path from 'node:path'
+// 徽章全量断言（serial 共享世界态）——迁移自 scripts/browser-interact.sh 全部 18 项。
+//
+// 性能设计（2026-12-14）：串行共享一次 setup（徽章挂载+会话视图 ~40s 只做一次），
+// 每条测试只做自己的最小重置；仅拖拽/钳制需要确定性起点（preset 收敛+刷新+hydrate），
+// 其余直接复用当前状态。对比"每测试全前置"的 5-6 分钟，全程 ~2 分钟。
 import { test, expect, rpc, openConversation } from './fixture.mjs'
 
-const authFile = path.join(import.meta.dirname, '.auth')
 const PRESET = { x: 420, y: 160 }
 
+test.describe.configure({ mode: 'serial' })
+
+// 每条测试的轻前置：goto + 徽章挂载 + 重开会话视图（~8s；已验证 dsh 无会话自动恢复，
+// 每次 goto 后都必须重开）。昂贵的 preset 收敛+刷新+hydrate 只在拖拽/钳制里做。
 test.beforeEach(async ({ page }) => {
-  // 徽章挂载（SPA 冷启动慢，事件驱动等待替代 bash 版 6×5s 轮询）
   await page.goto('/')
   await page.waitForSelector('.xq-badge', { timeout: 45_000 })
   await openConversation(page)
-  // 确定性起点：固定到中部安全区。ui.set 会与客户端 hydrate 后的防抖 saveUi 竞态
-  // （旧值可能反扑）——设置后验证，被反扑则重设，最多 5 轮收敛
+})
+
+// 拖拽/钳制专用：确定性起点（preset 收敛→刷新→hydrate→稳定窗）
+async function freshAtPreset(page) {
   let presetApplied = false
   for (let i = 0; i < 5 && !presetApplied; i++) {
     await rpc(page, 'ui.set', { badgePos: PRESET, badgeW: null })
@@ -23,16 +29,43 @@ test.beforeEach(async ({ page }) => {
   if (!presetApplied) throw new Error('badgePos 预设 5 轮未收敛')
   await page.goto('/')
   await page.waitForSelector('.xq-badge', { timeout: 45_000 })
-  // 等 hydrate：会话视图异步恢复，徽章可能先以空 store 渲染（style.left 为空），
-  // 此时拖拽/落盘链路都没接上——style 非空才是可交互的证据
   const badge = page.locator('.xq-badge')
   await expect
     .poll(() => badge.evaluate((el) => (el.style.left ? 'HYDRATED' : 'PENDING')))
     .toBe('HYDRATED')
-  // hydrate 后布局仍在收尾（面板挂载/数据填充触发重渲染），
-  // 拖拽落在重渲染窗口会被打断——留稳定窗（对照成功案例的 3s 等待）
+  // hydrate 后布局仍在收尾（重渲染窗口内拖拽会被打断）
   await page.waitForTimeout(2500)
-})
+}
+
+// 拖宽两连（resize 与 dblclick 复用）：拖 ⤡ 使 badgeW 落盘 >0，返回拖宽前宽度
+async function widen(page) {
+  const badge = page.locator('.xq-badge')
+  const baseW = (await badge.boundingBox()).width
+  const grip = page.locator('.xq-badge-grip')
+  const g = await grip.boundingBox()
+  const gx = g.x + g.width / 2, gy = g.y + g.height / 2
+  await page.mouse.move(gx, gy)
+  await page.mouse.down()
+  await page.mouse.move(gx + 100, gy, { steps: 5 })
+  await page.mouse.up()
+  await expect
+    .poll(async () => (await rpc(page, 'ui.get')).data.badgeW, { timeout: 15_000 })
+    .toBeGreaterThan(0)
+  return baseW
+}
+
+// 打开面板：点徽章；首击可能被吞——没出现就再点一次（bash 版同款兜底）
+async function openDock(page) {
+  await page.locator('.xq-badge').click()
+  const dock = page.locator('.xq-dock')
+  try {
+    await dock.waitFor({ state: 'visible', timeout: 5000 })
+  } catch {
+    await page.locator('.xq-badge').click()
+    await dock.waitFor({ state: 'visible', timeout: 8000 })
+  }
+  return dock
+}
 
 test('徽章挂载：结构 + 头部水平排列 + 16×16 手柄', async ({ page }) => {
   const badge = page.locator('.xq-badge')
@@ -47,6 +80,7 @@ test('徽章挂载：结构 + 头部水平排列 + 16×16 手柄', async ({ page
 })
 
 test('拖拽：位置生效并持久化（移出预设点）', async ({ page }) => {
+  await freshAtPreset(page)
   const badge = page.locator('.xq-badge')
   const c = await badge.boundingBox()
   const cx = c.x + c.width / 2, cy = c.y + c.height / 2
@@ -62,13 +96,72 @@ test('拖拽：位置生效并持久化（移出预设点）', async ({ page }) 
   // 持久化（强断言）：badgePos 必须移出预设点——只查"是对象"会被 rpc 预设值骗过
   await expect
     .poll(async () => {
-      const p = (await rpc(page, "ui.get")).data.badgePos
+      const p = (await rpc(page, 'ui.get')).data.badgePos
       return p && (p.x !== PRESET.x || p.y !== PRESET.y)
     }, { timeout: 15_000 })
     .toBe(true)
 })
 
+test('⤡ 拖宽：渲染变宽并持久化 badgeW', async ({ page }) => {
+  const baseW = await widen(page)
+  const badge = page.locator('.xq-badge')
+  const newW = (await badge.boundingBox()).width
+  expect(newW, '渲染宽度应明显变宽').toBeGreaterThan(baseW + 40)
+})
+
+test('双击手柄复位：badgeW 回落 null（回归：曾落盘为下限 120）', async ({ page }) => {
+  await widen(page)
+  // Playwright dblclick 两次点击间隔足够短，产生真实 dblclick DOM 事件
+  // （bash 版受 agent-browser 间隔限制只能派发合成事件）
+  await page.locator('.xq-badge-grip').dblclick()
+  await expect
+    .poll(async () => (await rpc(page, 'ui.get')).data.badgeW, { timeout: 15_000 })
+    .toBeNull()
+})
+
+test('面板开关与四 tab', async ({ page }) => {
+  const dock = await openDock(page)
+  await expect(dock).toBeVisible()
+
+  const tabs = await page.locator('.xq-tab').allTextContents()
+  expect(tabs).toEqual(['行情', '热榜', '搜索', '快讯'])
+
+  await page.locator('.xq-badge').click()
+  await expect(page.locator('.xq-dock')).toHaveCount(0, { timeout: 8000 })
+})
+
+test('搜索 tab 有输入框', async ({ page }) => {
+  await openDock(page)
+  await page.locator('.xq-tab', { hasText: '搜索' }).click()
+  await expect(page.locator('.xq-dock input')).toBeVisible({ timeout: 8000 })
+})
+
+test('热榜 tab 渲染数据', async ({ page }) => {
+  const probe = await rpc(page, 'hot', { market: 'cn', size: 10 })
+  // 结构化错误（[waf]/[login_required]/[seed_blocked] 等）= 宿主正确分类，环境豁免非回归
+  test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——环境豁免`)
+  await openDock(page)
+  await page.locator('.xq-tab', { hasText: '热榜' }).click()
+  await expect
+    .poll(() => page.locator('.xq-hot-row').count(), { timeout: 70_000, intervals: [3_000] })
+    .toBeGreaterThan(0)
+})
+
+test('快讯 tab 有时间线内容', async ({ page }) => {
+  const probe = await rpc(page, 'news', { count: 5 })
+  test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——环境豁免`)
+  await openDock(page)
+  await page.locator('.xq-tab', { hasText: '快讯' }).click()
+  await expect
+    .poll(async () => {
+      const text = await page.locator('.xq-dock').textContent()
+      return (text.match(/小时|分钟|今天|昨天|\d{1,2}月/g) || []).length
+    }, { timeout: 70_000, intervals: [3_000] })
+    .toBeGreaterThan(0)
+})
+
 test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page }) => {
+  await freshAtPreset(page)
   // 与 preset 同款竞态：写 99999 后验证宿主确实接受（被反扑则重设）
   let offscreenApplied = false
   for (let i = 0; i < 5 && !offscreenApplied; i++) {
@@ -99,7 +192,7 @@ test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page 
 
   await expect
     .poll(async () => {
-      const p = (await rpc(page, "ui.get")).data.badgePos
+      const p = (await rpc(page, 'ui.get')).data.badgePos
       return p && p.x !== 99999 && p.y !== 99999
     }, { timeout: 30_000 })
     .toBe(true)
