@@ -20,7 +20,9 @@ defaults:
 
 jobs:
   static-install-smoke:
-    runs-on: ubuntu-latest
+    # 钉 24.04：runner 升 26.04 后 rc.1 的 curl token 鉴权 unauthorized（2026-12-14，
+    # 昨日同 HEAD 同 rc.1 全绿；浏览器 token 流不受影响，疑 curl/网关在 26.04 行为差异）
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
