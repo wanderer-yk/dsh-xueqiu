@@ -1,6 +1,8 @@
 # 浏览器 E2E（Playwright 试点）
 
-> 状态：2026-12-14 试点跑通（4 断言连续 4 轮全绿，~37s/轮）。未接 CI，未替换旧方案（`scripts/browser-interact.sh` 仍在）。
+> 状态：2026-12-14 全量替换完成——18 断言（badge.spec.mjs 9 测试 + 1 环境豁免）进 CI 门禁
+> （`e2e-playwright` job），全套件 ~1.1 分钟；旧 `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser 依赖已删。
+> 回滚：revert「ci(e2e)/feat(e2e) 删旧 lane」相关 commit（2026-12-14 当日）。
 
 ## 快速运行
 
@@ -52,8 +54,8 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
 ## 待办（按优先级）
 
 1. ~~迁移其余断言~~（2026-12-14 完成：badge.spec.mjs 全量 9 断言 + 1 环境豁免，1.1 分钟）
-2. CI `browser-e2e` job 换血（删 agent-browser 步骤）——已并行
-   （`e2e-playwright` lane 2026-12-14 进 CI 首轮绿），积累 20-30 轮稳定样本后删旧 lane
+2. ~~CI 换血~~（2026-12-14 完成：删旧 `browser-e2e` job、agent-browser 依赖与两个旧脚本；
+   用户拍板提前于 20-30 轮样本计划，回滚 = revert）——继续积累新 lane 稳定性样本
 3. 本地清理：家目录 `@playwright/test` 摘除；`chromium-1223` 两份缓存（531M）待
    agent-browser 退役后删除
 4. 远期：受控假 provider 插件（keyless 确定性）、dsh 版本矩阵 + compat lane

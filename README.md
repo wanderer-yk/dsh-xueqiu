@@ -136,7 +136,7 @@ dsh plugin --profile web add ./dsh-xueqiu
 | --- | --- | --- |
 | `scripts/static-smoke.sh` | 静态安装 7 道门禁（tarball 解包 → cordis 组合 → bundle 注册 → RPC 起活） | ✅ 7/7 |
 | `scripts/feature-matrix.py` | 20 个 RPC 动作 × 正常/边界/非法/降级 × 未登录/已登录/Cookie过期 三环境 | ✅ 54–56 项断言全过 / 每环境 |
-| `scripts/browser-interact.sh` | 真实鼠标交互：徽章拖动/⤡调宽/双击复位/面板开合/四个页签数据/越界恢复钳制 | ✅ 全过 |
+| `e2e/`（Playwright） | 真实鼠标交互：徽章挂载/拖动/⤡调宽/双击复位/面板开合/四个页签数据/越界恢复钳制（webServer 托管合成实例） | ✅ 全过 |
 
 **热缓存性能实测**（数据已在 TTL 窗口内，即用户连续操作时的体验）：
 

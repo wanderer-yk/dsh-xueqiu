@@ -125,48 +125,9 @@ jobs:
         env:
           XQ_FORCE_PS51: '1'
 
-  # 浏览器 E2E：合成引导的隔离 DSH 实例 + agent-browser(Playwright Chromium headless)
-  # 覆盖：徽章挂载/拖拽/调宽/面板四 tab/越屏钳制——2025-08-24 这层抓到过"钳制死代码"真 bug，
-  # 此前只在本机手动跑。browser-interact.sh 已带全新实例兜底（自动点开侧边栏会话）。
-  browser-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25   # agent-browser 在 CI 慢环境可能挂死（本地同版本 3 分钟）——快速失败优于占用 6h
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: Install dsh CLI + pnpm + agent-browser
-        # agent-browser 锁定 0.27.0（本地验证可用的版本）：新版可能改变 open 的默认
-        # 等待策略（如 network-idle——dsh web 有常驻连接永不 idle，会精确复现
-        # "本地过、CI 挂"），升版本需先在本地对 0.2.x dsh 全流程彩排
-        # 同上：@latest 走 dist-tag 解析，规避裸包名 → 范围 * 不匹配 prerelease 的 ETARGET
-        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm agent-browser@0.27.0
-      - name: Install Chromium for agent-browser
-        run: npx playwright install chromium --with-deps
-      - name: Boot synthetic DSH instance + run browser E2E
-        run: |
-          # boot 产物走 env 文件而非 stdout 捕获：eval/$() 会吞掉 boot 全部输出，
-          # boot 挂起时步骤零输出且永远等待（runs 6-9 结构性根因）。现：
-          # bash -x 全程 trace（挂死时日志停在最后一条命令）+ timeout 300 硬保底
-          # + 产物写 $DSH_HOME_DIR/e2e-env.sh 供 source。
-          # 输出重定向到文件（管道 tee 会因后台 dsh 继承写端而让步骤卡在管道语义上——
-          # runs 8-11 零输出 24 分钟的最终根因链）；文件不等任何写端，boot 挂起时
-          # timeout 300 硬杀、|| true 防 -e 提前退出，env 文件缺失时打 trace 尾部定界
-          timeout 300 bash -x scripts/e2e-ci-boot.sh > "${RUNNER_TEMP:-/tmp}/xq-boot-trace.log" 2>&1 || true
-          ENV_FILE="${DSH_HOME_DIR:-/tmp/xq-e2e-home}/e2e-env.sh"
-          [ -f "$ENV_FILE" ] || { echo "❌ boot 失败/超时，trace 尾部:"; tail -30 "${RUNNER_TEMP:-/tmp}/xq-boot-trace.log"; exit 1; }
-          source "$ENV_FILE"
-          BASE_URL="${BASE_URL:-http://127.0.0.1:3210}" E2E_TOKEN="${E2E_TOKEN:-}" bash scripts/browser-interact.sh
-        env:
-          DSH_HOME_DIR: /tmp/xq-e2e-home
-          WORKSPACE_DIR: /tmp/xq-e2e-home/ws
-          E2E_PLUGIN_DIR: ${{ github.workspace }}
-          E2E_PORT: '3210'
-
   # Playwright 浏览器 E2E（试点 lane，2026-12-14 起）：webServer 托管合成引导实例
-  # （e2e/start-dsh.mjs），4 断言无头全绿后并行于旧 browser-e2e 积累稳定性样本；
-  # 连续多轮绿后换血删旧 lane（计划见 docs/E2E-PLAYWRIGHT.md 待办）。
+  # （e2e/start-dsh.mjs），18 断言全量覆盖（迁移自旧 browser-interact.sh，2026-12-14 换血：删旧 lane 与 agent-browser 依赖，
+  # 回滚 = revert 对应 commit）。架构与踩坑见 docs/E2E-PLAYWRIGHT.md。
   e2e-playwright:
     # 钉 24.04：26.04 runner 上 Playwright 1.58 不支持装 chromium
     # （"Playwright does not support chromium on ubuntu26.04-x64"，run 49251948868 实证）
