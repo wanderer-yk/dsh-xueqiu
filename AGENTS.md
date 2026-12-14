@@ -7,6 +7,9 @@
   （含 vendored KLineChart）、`dynamic/host.js`、`dynamic/client.js`——**禁止手改**。
 - 改完真源必须 `npm run generate` 重新生成；`check:fast` 第一步校验 drift。
 - 质量关卡：`npm run check`（全量）/ `npm run check:fast`（快速）。细节见 `docs/RELEASE.md`。
+- 浏览器 E2E（Playwright 试点）：`E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs`（~1 分钟）。
+  踩坑与架构见 `docs/E2E-PLAYWRIGHT.md`——改 e2e 前必读，尤其 `rpc()` 返回值取 `data.badgePos`、
+  种子会话模板必须匹配当前 dsh 会话格式迁移链。
 
 ## 发布流程
 
