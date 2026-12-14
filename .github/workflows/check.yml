@@ -161,6 +161,38 @@ jobs:
           E2E_PLUGIN_DIR: ${{ github.workspace }}
           E2E_PORT: '3210'
 
+  # Playwright 浏览器 E2E（试点 lane，2026-12-14 起）：webServer 托管合成引导实例
+  # （e2e/start-dsh.mjs），4 断言无头全绿后并行于旧 browser-e2e 积累稳定性样本；
+  # 连续多轮绿后换血删旧 lane（计划见 docs/E2E-PLAYWRIGHT.md 待办）。
+  e2e-playwright:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install dsh CLI + pnpm
+        run: npm i -g @deepseek-ai/dsh@latest pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium (headed build, headless via new headless mode)
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser E2E (Playwright)
+        env:
+          E2E_PORT: '3080'
+        run: pnpm exec playwright test -c e2e/playwright.config.mjs
+      - name: Upload failure evidence (trace/screenshot/report)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-evidence
+          path: |
+            e2e/test-results/
+            e2e/playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+
   # 播种链路纵向观测（P0-A 遗留项的证据采集）：每日从 GitHub 出口 IP 跑探针，
   # 记录候选 URL × 头组合的 set-cookie 返回。探针恒 exit 0（信息性，不做门禁）——
   # 数据用于 seedUrls 扩容决策（2026-10-22 本机网络全候选被拦，无法本地取证）。
