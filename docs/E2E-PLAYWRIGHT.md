@@ -41,7 +41,9 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
    未收敛则重设（5 轮上限）。
 5. **dsh web 启动默认弹系统浏览器**，脚本场景必须加 `--no-open`。
 6. **token 单次消费**：launch url 的唯一一次消费留给 setup 的浏览器导航；
-   就绪探测只认日志里出现 token，不许 curl 验证。
+   就绪探测只认日志里出现 token，不许 curl 验证。脚本类工具消费 token 后，
+   **后续所有调用必须走 cookie jar**（`curl -b`）——query token 已死
+   （static-smoke gate 6/7 曾犯此错，2026-12-14 修复，本地+CI 双验证）。
 7. **种子会话模板必须匹配当前 dsh 的会话格式迁移链**（v0→v3 逐级校验：
    `agent/inbox/spliced` 会被拒、`user/message` 需 source/role/id、
    `assistant/message` 需 message.source/usage + surfaceOp、`turn/end` 需
