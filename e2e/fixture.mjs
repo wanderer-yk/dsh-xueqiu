@@ -29,9 +29,27 @@ export const test = base.extend({
         } catch { /* 消失/超时均放行 */ }
       })
     }
+    // 崩塌检测（参照 dsh-sidenote）：任何测试期间出现未捕获页面异常即判失败——
+    // 挂载冒烟与回归合一，无需专门的"无崩溃"测试
+    const pageErrors = []
+    page.on('pageerror', (e) => pageErrors.push(String(e)))
     await use(page)
+    if (pageErrors.length > 0) {
+      throw new Error(`页面未捕获异常（${pageErrors.length} 处）: ${pageErrors[0].slice(0, 200)}`)
+    }
   },
 })
+
+// 插件选择器单一真源（样式类；待 src/client 埋 data-testid 后迁移——见 docs 待办 B）
+export const sel = {
+  badge: '.xq-badge',
+  badgeHd: '.xq-badge-hd',
+  badgeGrip: '.xq-badge-grip',
+  dock: '.xq-dock',
+  tab: '.xq-tab',
+  hotRow: '.xq-hot-row',
+  dockInput: '.xq-dock input',
+}
 
 export const names = {
   newSession: /^(?:New Session|新会话)$/,

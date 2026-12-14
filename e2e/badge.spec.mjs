@@ -3,7 +3,7 @@
 // 性能设计（2026-12-14）：串行共享一次 setup（徽章挂载+会话视图 ~40s 只做一次），
 // 每条测试只做自己的最小重置；仅拖拽/钳制需要确定性起点（preset 收敛+刷新+hydrate），
 // 其余直接复用当前状态。对比"每测试全前置"的 5-6 分钟，全程 ~2 分钟。
-import { test, expect, rpc, openConversation } from './fixture.mjs'
+import { test, expect, rpc, openConversation, sel } from './fixture.mjs'
 
 const PRESET = { x: 420, y: 160 }
 
@@ -13,7 +13,7 @@ test.describe.configure({ mode: 'serial' })
 // 每次 goto 后都必须重开）。昂贵的 preset 收敛+刷新+hydrate 只在拖拽/钳制里做。
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
-  await page.waitForSelector('.xq-badge', { timeout: 45_000 })
+  await page.waitForSelector(sel.badge, { timeout: 45_000 })
   await openConversation(page)
 })
 
@@ -28,8 +28,8 @@ async function freshAtPreset(page) {
   }
   if (!presetApplied) throw new Error('badgePos 预设 5 轮未收敛')
   await page.goto('/')
-  await page.waitForSelector('.xq-badge', { timeout: 45_000 })
-  const badge = page.locator('.xq-badge')
+  await page.waitForSelector(sel.badge, { timeout: 45_000 })
+  const badge = page.locator(sel.badge)
   await expect
     .poll(() => badge.evaluate((el) => (el.style.left ? 'HYDRATED' : 'PENDING')))
     .toBe('HYDRATED')
@@ -39,9 +39,9 @@ async function freshAtPreset(page) {
 
 // 拖宽两连（resize 与 dblclick 复用）：拖 ⤡ 使 badgeW 落盘 >0，返回拖宽前宽度
 async function widen(page) {
-  const badge = page.locator('.xq-badge')
+  const badge = page.locator(sel.badge)
   const baseW = (await badge.boundingBox()).width
-  const grip = page.locator('.xq-badge-grip')
+  const grip = page.locator(sel.badgeGrip)
   const g = await grip.boundingBox()
   const gx = g.x + g.width / 2, gy = g.y + g.height / 2
   await page.mouse.move(gx, gy)
@@ -56,23 +56,23 @@ async function widen(page) {
 
 // 打开面板：点徽章；首击可能被吞——没出现就再点一次（bash 版同款兜底）
 async function openDock(page) {
-  await page.locator('.xq-badge').click()
-  const dock = page.locator('.xq-dock')
+  await page.locator(sel.badge).click()
+  const dock = page.locator(sel.dock)
   try {
     await dock.waitFor({ state: 'visible', timeout: 5000 })
   } catch {
-    await page.locator('.xq-badge').click()
+    await page.locator(sel.badge).click()
     await dock.waitFor({ state: 'visible', timeout: 8000 })
   }
   return dock
 }
 
 test('徽章挂载：结构 + 头部水平排列 + 16×16 手柄', async ({ page }) => {
-  const badge = page.locator('.xq-badge')
+  const badge = page.locator(sel.badge)
   await expect(badge).toBeVisible()
-  await expect(page.locator('.xq-badge-hd')).toHaveCSS('flex-direction', 'row')
+  await expect(page.locator(sel.badgeHd)).toHaveCSS('flex-direction', 'row')
 
-  const grip = page.locator('.xq-badge-grip')
+  const grip = page.locator(sel.badgeGrip)
   await expect(grip).toBeVisible()
   const box = await grip.boundingBox()
   expect(box.width).toBeLessThanOrEqual(20)
@@ -81,7 +81,7 @@ test('徽章挂载：结构 + 头部水平排列 + 16×16 手柄', async ({ page
 
 test('拖拽：位置生效并持久化（移出预设点）', async ({ page }) => {
   await freshAtPreset(page)
-  const badge = page.locator('.xq-badge')
+  const badge = page.locator(sel.badge)
   const c = await badge.boundingBox()
   const cx = c.x + c.width / 2, cy = c.y + c.height / 2
   await page.mouse.move(cx, cy)
@@ -104,7 +104,7 @@ test('拖拽：位置生效并持久化（移出预设点）', async ({ page }) 
 
 test('⤡ 拖宽：渲染变宽并持久化 badgeW', async ({ page }) => {
   const baseW = await widen(page)
-  const badge = page.locator('.xq-badge')
+  const badge = page.locator(sel.badge)
   const newW = (await badge.boundingBox()).width
   expect(newW, '渲染宽度应明显变宽').toBeGreaterThan(baseW + 40)
 })
@@ -113,7 +113,7 @@ test('双击手柄复位：badgeW 回落 null（回归：曾落盘为下限 120�
   await widen(page)
   // Playwright dblclick 两次点击间隔足够短，产生真实 dblclick DOM 事件
   // （bash 版受 agent-browser 间隔限制只能派发合成事件）
-  await page.locator('.xq-badge-grip').dblclick()
+  await page.locator(sel.badgeGrip).dblclick()
   await expect
     .poll(async () => (await rpc(page, 'ui.get')).data.badgeW, { timeout: 15_000 })
     .toBeNull()
@@ -123,17 +123,17 @@ test('面板开关与四 tab', async ({ page }) => {
   const dock = await openDock(page)
   await expect(dock).toBeVisible()
 
-  const tabs = await page.locator('.xq-tab').allTextContents()
+  const tabs = await page.locator(sel.tab).allTextContents()
   expect(tabs).toEqual(['行情', '热榜', '搜索', '快讯'])
 
-  await page.locator('.xq-badge').click()
-  await expect(page.locator('.xq-dock')).toHaveCount(0, { timeout: 8000 })
+  await page.locator(sel.badge).click()
+  await expect(page.locator(sel.dock)).toHaveCount(0, { timeout: 8000 })
 })
 
 test('搜索 tab 有输入框', async ({ page }) => {
   await openDock(page)
-  await page.locator('.xq-tab', { hasText: '搜索' }).click()
-  await expect(page.locator('.xq-dock input')).toBeVisible({ timeout: 8000 })
+  await page.locator(sel.tab, { hasText: '搜索' }).click()
+  await expect(page.locator(sel.dockInput)).toBeVisible({ timeout: 8000 })
 })
 
 test('热榜 tab 渲染数据', async ({ page }) => {
@@ -141,9 +141,9 @@ test('热榜 tab 渲染数据', async ({ page }) => {
   // 结构化错误（[waf]/[login_required]/[seed_blocked] 等）= 宿主正确分类，环境豁免非回归
   test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——环境豁免`)
   await openDock(page)
-  await page.locator('.xq-tab', { hasText: '热榜' }).click()
+  await page.locator(sel.tab, { hasText: '热榜' }).click()
   await expect
-    .poll(() => page.locator('.xq-hot-row').count(), { timeout: 70_000, intervals: [3_000] })
+    .poll(() => page.locator(sel.hotRow).count(), { timeout: 70_000, intervals: [3_000] })
     .toBeGreaterThan(0)
 })
 
@@ -151,10 +151,10 @@ test('快讯 tab 有时间线内容', async ({ page }) => {
   const probe = await rpc(page, 'news', { count: 5 })
   test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——环境豁免`)
   await openDock(page)
-  await page.locator('.xq-tab', { hasText: '快讯' }).click()
+  await page.locator(sel.tab, { hasText: '快讯' }).click()
   await expect
     .poll(async () => {
-      const text = await page.locator('.xq-dock').textContent()
+      const text = await page.locator(sel.dock).textContent()
       return (text.match(/小时|分钟|今天|昨天|\d{1,2}月/g) || []).length
     }, { timeout: 70_000, intervals: [3_000] })
     .toBeGreaterThan(0)
@@ -172,7 +172,7 @@ test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page 
   }
   if (!offscreenApplied) throw new Error('99999 预设 5 轮未收敛')
   await page.goto('/')
-  const badge = page.locator('.xq-badge')
+  const badge = page.locator(sel.badge)
   await expect(badge).toBeVisible()
 
   // 等 hydrate 完成（会话视图异步恢复，徽章可能先以空 store 渲染——style.left 为空，
