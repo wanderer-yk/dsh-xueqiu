@@ -7,3 +7,9 @@ dist/
 .xueqiu-watchlist.json
 .xueqiu-*.json*
 .playwright-cli/
+node_modules/
+e2e/test-results/
+e2e/playwright-report/
+e2e/.playwright-browsers/
+.e2e/
+e2e/.auth/
