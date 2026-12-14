@@ -27,11 +27,12 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        # @latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
+        # 钉 0.3.0-rc.1（2026-12-14）：rc.2 当天发布改了 web 鉴权语义，static-smoke
+        # 全部 unauthorized（run 49251948868 实证）；适配 rc.2 后再升。原注释：@latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
         # prerelease（rc/alpha），裸包名可能被按范围 * 解析——* 不匹配 prerelease，
         # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
         # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
-        run: npm i -g @deepseek-ai/dsh@latest pnpm
+        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm
       - name: Source sync + syntax gates
         run: |
           python3 scripts/gen-static.py --check
@@ -138,7 +139,7 @@ jobs:
         # 等待策略（如 network-idle——dsh web 有常驻连接永不 idle，会精确复现
         # "本地过、CI 挂"），升版本需先在本地对 0.2.x dsh 全流程彩排
         # 同上：@latest 走 dist-tag 解析，规避裸包名 → 范围 * 不匹配 prerelease 的 ETARGET
-        run: npm i -g @deepseek-ai/dsh@latest pnpm agent-browser@0.27.0
+        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm agent-browser@0.27.0
       - name: Install Chromium for agent-browser
         run: npx playwright install chromium --with-deps
       - name: Boot synthetic DSH instance + run browser E2E
@@ -165,7 +166,9 @@ jobs:
   # （e2e/start-dsh.mjs），4 断言无头全绿后并行于旧 browser-e2e 积累稳定性样本；
   # 连续多轮绿后换血删旧 lane（计划见 docs/E2E-PLAYWRIGHT.md 待办）。
   e2e-playwright:
-    runs-on: ubuntu-latest
+    # 钉 24.04：26.04 runner 上 Playwright 1.58 不支持装 chromium
+    # （"Playwright does not support chromium on ubuntu26.04-x64"，run 49251948868 实证）
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -173,7 +176,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        run: npm i -g @deepseek-ai/dsh@latest pnpm
+        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install Chromium (headed build, headless via new headless mode)
