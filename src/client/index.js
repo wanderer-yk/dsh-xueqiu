@@ -1667,7 +1667,7 @@ exports.default = {
           }, m[1])
         })),
         el('div', { key: 'list', className: 'xq-grid' }, hot.map(function (it, i) {
-          return el('div', { key: it.symbol, className: 'xq-hot-row', onClick: function () { props.onOpenDetail(it.symbol) } }, [
+          return el('div', { key: it.symbol, className: 'xq-hot-row', 'data-testid': 'xq-hot-row', onClick: function () { props.onOpenDetail(it.symbol) } }, [
             el('span', { key: 'r', className: 'xq-rank' }, String(i + 1)),
             el('div', { key: 'n' }, [
               el('div', { key: 'a', className: 'xq-name' }, it.name),
@@ -1877,7 +1877,7 @@ exports.default = {
         ['market', '行情'], ['hot', '热榜'], ['search', '搜索'], ['news', '快讯']
       ].map(function (t) {
         return el('button', {
-          key: t[0], className: 'xq-tab' + (tab === t[0] ? ' xq-tab-active' : ''),
+          key: t[0], className: 'xq-tab' + (tab === t[0] ? ' xq-tab-active' : ''), 'data-testid': 'xq-tab',
           onClick: function () { setTab(t[0]); if (view) closeDetail() }
         }, t[1])
       }).concat([
@@ -2031,7 +2031,7 @@ exports.default = {
         return 420
       }
       const bodyStyle = ui.dockH ? { height: ui.dockH + 'px' } : null
-      return el('div', { className: 'xq-dock' }, [
+      return el('div', { className: 'xq-dock', 'data-testid': 'xq-dock' }, [
         el('div', { key: 'head', className: 'xq-dock-head' }, [
           el('span', { key: 'logo', className: 'xq-logo' }, [el('b', { key: 'b' }, '雪球'), ' mini']),
           el('span', { key: 'st', className: 'xq-status', title: 'A股/港股/美股交易时段（本地时区推算，不含节假日）' }, sessionsText() || '行情面板'),
@@ -2224,14 +2224,14 @@ exports.default = {
 
       const badgeEl = el('div', {
         ref: badgeRef,
-        className: 'xq-badge',
+        className: 'xq-badge', 'data-testid': 'xq-badge',
         style: style,
         title: '点击开合行情面板 · 拖动调整位置 · 右下角 ⤡ 调宽度（双击复位）',
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp,
         // 触屏被系统手势抢占时只清理复位：误走 onUp 的 !moved 分支会 toggle 面板开合
         onPointerCancel: function () { badgeDrag = null; badgeMoved = false }
       }, [
-        el('div', { key: 'hd', className: 'xq-badge-hd' }, [
+        el('div', { key: 'hd', className: 'xq-badge-hd', 'data-testid': 'xq-badge-hd' }, [
           el('span', { key: 'logo' }, [el('b', { key: 'b' }, '雪球'), 'mini']),
           el('span', { key: 'st', className: 'xq-status' + (aSession() === '盘中' ? ' xq-live' : ''), title: sessionsText() }, (function () { var s = aSession(); return s === '盘中' ? '● 盘中' : (s || (mOpen ? '● 盘中' : '休市')) })()),
           el('span', { key: 'sp', className: 'xq-spacer' }),
@@ -2240,7 +2240,7 @@ exports.default = {
         idxEls,
         bodyEls,
         el('span', {
-          key: 'grip', className: 'xq-badge-grip', title: '拖动调宽度 · 双击复位',
+          key: 'grip', className: 'xq-badge-grip', 'data-testid': 'xq-badge-grip', title: '拖动调宽度 · 双击复位',
           onPointerDown: onGripDown, onPointerMove: onGripMove, onPointerUp: onGripUp, onPointerCancel: onGripUp,
           onDoubleClick: onGripDblClick
         }, '⤡')

@@ -40,15 +40,16 @@ export const test = base.extend({
   },
 })
 
-// 插件选择器单一真源（样式类；待 src/client 埋 data-testid 后迁移——见 docs 待办 B）
+// 插件选择器单一真源：data-testid 锚点（src/client/plugin.js 埋点，样式改动不影响）
+// 兼容回退：旧 dsh 版本上插件产物未重新生成时可用样式类（按需切换）
 export const sel = {
-  badge: '.xq-badge',
-  badgeHd: '.xq-badge-hd',
-  badgeGrip: '.xq-badge-grip',
-  dock: '.xq-dock',
-  tab: '.xq-tab',
-  hotRow: '.xq-hot-row',
-  dockInput: '.xq-dock input',
+  badge: '[data-testid=xq-badge]',
+  badgeHd: '[data-testid=xq-badge-hd]',
+  badgeGrip: '[data-testid=xq-badge-grip]',
+  dock: '[data-testid=xq-dock]',
+  tab: '[data-testid=xq-tab]',
+  hotRow: '[data-testid=xq-hot-row]',
+  dockInput: '[data-testid=xq-dock] input',
 }
 
 export const names = {
