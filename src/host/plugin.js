@@ -29,6 +29,9 @@ export default {
     // 客户端 call() 超时预算 25s（见 attemptChain 处注释与 scheduler.js 头注释）：
     // fetch 失败后 shell 兜底按"剩余预算"给 timeoutMs，不再全额 15s
     const CLIENT_BUDGET_MS = 25000
+    // 测试时钟接缝（qa 专属，生产不设 env 恒默认值）：退避基数与预播种等待预算
+    const BACKOFF_BASE_MS = Number(process.env.XQ_BACKOFF_BASE_MS) || 2000
+    const SEED_WAIT_MS = Number(process.env.XQ_SEED_WAIT_MS) || 20000
     const DEFAULT_WATCHLIST = ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL']
 
     const state = { cookie: '' }
@@ -354,7 +357,7 @@ export default {
             }
             await ensureCookie(true)   // 重新播种 cookie 后再试（闸外，不占调度槽）
           } else if (err.kind === 'rate_limited') {
-            await delay(2000 * (depth + 1)) // 指数退避：2s → 4s
+            await delay(BACKOFF_BASE_MS * (depth + 1)) // 指数退避：2s → 4s（测试接缝可压）
           } else if (err.kind === 'network') {
             await delay(500)
           }
@@ -373,8 +376,7 @@ export default {
       // 并发同 URL 请求各走一条链（stampede，unit.mjs 断言当场抓获）。
       // 注意 ②：闸外等待必须自带 race 看门狗——shell 层整体挂死时播种 promise 永不结算
       //（种子 spec 的 timeoutMs 由 shell 层执行，mock/挂死 shell 不认），无兜底则请求
-      // 永久悬挂（edge.mjs 全挂 shell 用例当场抓获）。预算 20s = 种子链真实上界（2×10s）。
-      const SEED_WAIT_MS = 20000
+      // 永久悬挂（edge.mjs 全挂 shell 用例当场抓获）。预算 = 种子链真实上界（2×10s）。
       const p = (async function () {
         if (opts.cookie === undefined && (anonymous || !login)) {
           await new Promise(function (resolve, reject) {

@@ -3,6 +3,10 @@
 // gen-static --check 保证生成物与真源字节一致——v1.7.0 类包装层回归已结构性消失）
 import { loadPlugin, makeCtx, pluginApi } from './mock-ctx.js'
 
+// 假时钟接缝（2026-12-15）：gate 看门狗 400ms（生产 30s），U8 用例从 35s 真实睡眠
+// 压到亚秒。必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
+process.env.XQ_GATE_TIMEOUT_MS = process.env.XQ_GATE_TIMEOUT_MS || '400'
+
 console.log('== 形态: dynamic ==')
 
 let pass = 0, fail = 0
@@ -487,7 +491,7 @@ console.log('== U7 缓存淘汰（F4）==')
 
 console.log('== U8 看门狗超时路径 ==')
 {
-  // curl 挂起 31s+：shell.run 永不返回。看门狗 30s 向调用方报错。
+  // curl 挂起：shell.run 永不返回。看门狗（测试接缝 400ms / 生产 30s）向调用方报错。
   // 槽位语义（并发不变式）：挂起请求诚实占槽、不再虚假释放——
   // 旧实现超时即 rel() 会放行下一个 waiter，而"判死"的 curl 仍在飞，瞬时并发
   // 突破上限 2；shell 层持续挂死时每 30s 泄漏一个永不结算的 curl（孤儿风暴）。
@@ -509,10 +513,11 @@ console.log('== U8 看门狗超时路径 ==')
   const t0 = Date.now()
   const r = await Promise.race([
     call('quote', { symbols: 'SH600519' }),
-    new Promise((res) => setTimeout(() => res({ ok: false, error: 'TEST_TIMEOUT_35S' }), 35000)),
+    new Promise((res) => setTimeout(() => res({ ok: false, error: 'TEST_TIMEOUT_8S' }), 8000)),
   ])
   const dt = Date.now() - t0
-  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= 28000 && dt < 34000, '看门狗 30s 超时向调用方报错 (' + dt + 'ms, ' + (r.error || '').slice(0, 40) + ')')
+  const gateMs = Number(process.env.XQ_GATE_TIMEOUT_MS)
+  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= gateMs && dt < gateMs + 3600, '看门狗超时向调用方报错 (' + dt + 'ms, 预算 ' + gateMs + 'ms, ' + (r.error || '').slice(0, 40) + ')')
   // 另一并发槽仍可出数：单次挂起只占 2 槽之一，管线不整体冻结
   const r2 = await call('quote', { symbols: 'SZ300750' })
   ok(r2.ok && r2.data && r2.data.list.length === 1, '另一并发槽仍可出数（单次挂起不冻结管线）')

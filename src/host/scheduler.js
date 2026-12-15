@@ -11,7 +11,9 @@
 export function makeScheduler(timeoutFn) {
   const MIN_GAP_MS = 100
   const MAX_CONCURRENCY = 2
-  const GATE_TIMEOUT_MS = 30000
+  // 测试时钟接缝：qa/unit.mjs 设 XQ_GATE_TIMEOUT_MS=400 把看门狗用例从 30s 真实睡眠
+  // 压到亚秒（2026-12-15 假时钟化）；生产不设此 env，恒 30s
+  const GATE_TIMEOUT_MS = Number(process.env.XQ_GATE_TIMEOUT_MS) || 30000
   let running = 0
   let lastStart = 0
   const waiters = []

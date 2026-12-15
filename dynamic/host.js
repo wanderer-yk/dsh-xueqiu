@@ -94,7 +94,7 @@ function makeCache(opts) {
 function makeScheduler(timeoutFn) {
   const MIN_GAP_MS = 100;
   const MAX_CONCURRENCY = 2;
-  const GATE_TIMEOUT_MS = 3e4;
+  const GATE_TIMEOUT_MS = Number(process.env.XQ_GATE_TIMEOUT_MS) || 3e4;
   let running = 0;
   let lastStart = 0;
   const waiters = [];
@@ -489,6 +489,8 @@ return {
     const CURL = WIN ? "curl.exe" : "curl";
     const NULL_DEV = WIN ? "NUL" : "/dev/null";
     const CLIENT_BUDGET_MS = 25e3;
+    const BACKOFF_BASE_MS = Number(process.env.XQ_BACKOFF_BASE_MS) || 2e3;
+    const SEED_WAIT_MS = Number(process.env.XQ_SEED_WAIT_MS) || 2e4;
     const DEFAULT_WATCHLIST = ["SH600519", "SZ300750", "SZ002594", "SH601318", "00700", "AAPL"];
     const state = { cookie: "" };
     const http = makeHttp({
@@ -749,7 +751,7 @@ return {
             }
             await ensureCookie(true);
           } else if (err.kind === "rate_limited") {
-            await delay(2e3 * (depth + 1));
+            await delay(BACKOFF_BASE_MS * (depth + 1));
           } else if (err.kind === "network") {
             await delay(500);
           }
@@ -759,7 +761,6 @@ return {
       if (hit !== void 0) return Promise.resolve(hit);
       const pending = cache.inflightGet(url);
       if (pending) return pending;
-      const SEED_WAIT_MS = 2e4;
       const p = (async function() {
         if (opts.cookie === void 0 && (anonymous || !login)) {
           await new Promise(function(resolve, reject) {

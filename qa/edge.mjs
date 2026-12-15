@@ -1,6 +1,11 @@
 // /tmp/host-edge-test.mjs — dsh-xueqiu host.js 黑盒边界测试（离线，fake shell）
 import { loadPlugin, makeCtx } from './mock-ctx.js'
 
+// 假时钟接缝（2026-12-15）：退避基数 10ms（生产 2s）、预播种 race 看门狗 300ms（生产 20s）。
+// 必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
+process.env.XQ_BACKOFF_BASE_MS = process.env.XQ_BACKOFF_BASE_MS || '10'
+process.env.XQ_SEED_WAIT_MS = process.env.XQ_SEED_WAIT_MS || '300'
+
 const LONG = 'A'.repeat(100000)
 const results = []
 function record(group, name, pass, detail) {
@@ -182,7 +187,7 @@ async function expectStructured(group, name, p, opts = {}) {
   const t0 = Date.now()
   const r = await expectStructured('API异常', '429 rate_limited 重试后失败', call('quote', { symbols: 'SH600519' }), { timeoutMs: 30000 })
   if (r) record('API异常', '429 错误码出现在 error 信息中', /rate_limited|频繁/.test(r.error || ''), 'error=' + r.error)
-  record('API异常', '指数退避实际耗时≥6s（2s+4s）', Date.now() - t0 >= 5900, '耗时=' + (Date.now() - t0) + 'ms，请求次数=' + n)
+  record('API异常', '指数退避实际耗时≥20ms（接缝基数10ms×2轮；生产 2s+4s）', Date.now() - t0 >= 20, '耗时=' + (Date.now() - t0) + 'ms，请求次数=' + n)
 }
 // d) HTML 登录页（200 + HTML body）→ waf 自愈重试（2 轮耗尽后报 [waf]；v1.22.16 前为 [parse] 不重试）
 {
@@ -221,7 +226,7 @@ async function expectStructured(group, name, p, opts = {}) {
   const { call } = makePlugin({ shell: sh })
   const t0 = Date.now()
   const r = await expectStructured('API异常', '挂起 shell → 预播种 race 看门狗', call('quote', { symbols: 'SH600519' }), { timeoutMs: 40000 })
-  record('API异常', 'seed_wait ~20s 触发', r && /\[seed_wait\]/.test(r.error || '') && Date.now() - t0 >= 19000, 'error=' + (r && r.error) + ' 耗时=' + (Date.now() - t0) + 'ms')
+  record('API异常', 'seed_wait race 看门狗触发（接缝 300ms；生产 20s）', r && /\[seed_wait\]/.test(r.error || '') && Date.now() - t0 >= 250, 'error=' + (r && r.error) + ' 耗时=' + (Date.now() - t0) + 'ms')
 }
 // h) JSON 结构异常（顶层是数组/字符串/巨型嵌套）
 {

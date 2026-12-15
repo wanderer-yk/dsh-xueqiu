@@ -44,20 +44,9 @@ jobs:
           node --check src/index.js
           node --check src/client/index.js
       - name: Offline unit tests (mock shell, no network)
-        run: |
-          node qa/unit.mjs
-          node qa/host-entry.mjs
-          node qa/cookie.mjs
-          node qa/edge.mjs
-          node qa/regress-v1228.mjs
-          node qa/persist-upgrade.mjs
-          node qa/state-paths.mjs
-          node qa/vol-units.mjs
-          node qa/fence.mjs
-          node qa/client-pure.mjs
-          node qa/cache.mjs
-          node qa/client-bundle.mjs
-          node qa/scheduler.mjs
+        # 单一入口 qa/run-all.mjs：离线套件全量（假时钟接缝已把 unit/edge 真实睡眠压到
+        # 亚秒级，全量仅 ~46s）；新增 qa 脚本只改 qa/run-all.mjs 一处
+        run: node qa/run-all.mjs --full
       - name: Static install smoke (real user path)
         run: bash scripts/static-smoke.sh
         env:
@@ -108,20 +97,9 @@ jobs:
           node --check src/index.js
           node --check src/client/index.js
       - name: Offline unit tests (mock shell, no network)
-        run: |
-          node qa/unit.mjs
-          node qa/host-entry.mjs
-          node qa/cookie.mjs
-          node qa/edge.mjs
-          node qa/regress-v1228.mjs
-          node qa/persist-upgrade.mjs
-          node qa/state-paths.mjs
-          node qa/vol-units.mjs
-          node qa/fence.mjs
-          node qa/client-pure.mjs
-          node qa/cache.mjs
-          node qa/client-bundle.mjs
-          node qa/scheduler.mjs
+        # 单一入口 qa/run-all.mjs：离线套件全量（假时钟接缝已把 unit/edge 真实睡眠压到
+        # 亚秒级，全量仅 ~46s）；新增 qa 脚本只改 qa/run-all.mjs 一处
+        run: node qa/run-all.mjs --full
       - name: Live API test via pwsh shell (real Xueqiu, anonymous)
         # P0-C：真连雪球的 live 步骤只在每日定时/手动触发跑——PR 上匿名通道被出口 IP
         # 风控拦截时会掩盖真正的结构性回归；离线套件（上方）每次 PR 仍全量跑
