@@ -10,6 +10,8 @@
 - 浏览器 E2E（Playwright 试点）：`E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs`（~1 分钟）。
   踩坑与架构见 `docs/E2E-PLAYWRIGHT.md`——改 e2e 前必读，尤其 `rpc()` 返回值取 `data.badgePos`、
   种子会话模板必须匹配当前 dsh 会话格式迁移链。
+- **测试时钟接缝**（2026-12-15）：`XQ_GATE_TIMEOUT_MS` / `XQ_BACKOFF_BASE_MS` / `XQ_SEED_WAIT_MS`
+  是 qa 专属 env（unit/edge 顶部设置），**生产环境勿设置**——同名变量会静默改小生产看门狗/退避/预播种预算。
 
 ## 发布流程
 

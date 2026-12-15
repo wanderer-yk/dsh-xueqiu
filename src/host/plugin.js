@@ -129,6 +129,7 @@ export default {
         // force 不搭在途播种（2026-12-15 审查 A3）：在途可能是非 force 的读盘复用路径，
         // 直接返回会拿到刚被判失效的同源旧 cookie，本轮自愈白烧——等它结算后继续走下方真正播种
         await cookieSeeding.catch(function () { /* 失败也继续：force 本就是要重试 */ })
+        if (cookieSeeding) return cookieSeeding   // 等待期间另一并发 force 已创建新播种：搭车，不双播（复审 ⚠️-2）
         if (seedDown()) return ''   // 在途失败已进冷却窗：force 也尊重（防种子风暴），本轮走无 cookie 路径
       }
       const shell = getShell()
@@ -378,7 +379,10 @@ export default {
       //（种子 spec 的 timeoutMs 由 shell 层执行，mock/挂死 shell 不认），无兜底则请求
       // 永久悬挂（edge.mjs 全挂 shell 用例当场抓获）。预算 = 种子链真实上界（2×10s）。
       const p = (async function () {
-        if (opts.cookie === undefined && (anonymous || !login)) {
+        // M6 冷却窗（loginInvalidUntil）路径同样预播种：此时 curl 层会走匿名惰性播种，
+        // 不预播种则 gate 内「2×种子 + 数据 curl」最坏 ~45s 撞穿 30s 看门狗（假 [timeout]），
+        // 与匿名路径同款暴露面（2026-12-15 复审 ⚠️-1）
+        if (opts.cookie === undefined && (anonymous || !login || Date.now() < loginInvalidUntil)) {
           await new Promise(function (resolve, reject) {
             const cancel = ctx.timeout(function () {
               reject(new Error('[seed_wait] 预播种等待超时（shell 无响应），本次请求先报错，稍后自动重试'))

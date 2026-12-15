@@ -567,6 +567,7 @@ return {
         if (!force) return cookieSeeding;
         await cookieSeeding.catch(function() {
         });
+        if (cookieSeeding) return cookieSeeding;
         if (seedDown()) return "";
       }
       const shell = getShell();
@@ -762,7 +763,7 @@ return {
       const pending = cache.inflightGet(url);
       if (pending) return pending;
       const p = (async function() {
-        if (opts.cookie === void 0 && (anonymous || !login)) {
+        if (opts.cookie === void 0 && (anonymous || !login || Date.now() < loginInvalidUntil)) {
           await new Promise(function(resolve, reject) {
             const cancel = ctx.timeout(function() {
               reject(new Error("[seed_wait] 预播种等待超时（shell 无响应），本次请求先报错，稍后自动重试"));
