@@ -199,6 +199,14 @@ dsh-xueqiu/
 
 ## 📋 更新日志
 
+## 📋 更新日志
+
+- **1.27.0**（2026-12-15）
+  - 测试：**浏览器 E2E 体系换血**——从 bash+agent-browser 迁移到 Playwright Test（`e2e/` 目录）：webServer 托管合成引导实例（`start-dsh.mjs`）、setup project + storageState 鉴权、pageerror 崩塌检测、选择器单一真源（`sel` 表）、结构化错误码环境豁免（`[login_required]`/`[waf]` 等）。17 项 pass 断言全量迁移并进 CI 门禁（`e2e-playwright` job，全套件 ~1-2.5 分钟）；旧 `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser 依赖退役。架构与踩坑见 `docs/E2E-PLAYWRIGHT.md`。
+  - 插件：UI 六处埋 `data-testid` 测试锚点（badge/hd/grip/dock/tab/hot-row）——测试选择器与样式类解耦，对运行时行为无影响。
+  - 修复：种子会话模板适配新版 dsh 会话格式迁移链（v0→v3：删 `agent/inbox/spliced`、`user/message` 补 source/role/id、`assistant/message` 补 source/usage/surfaceOp、`turn/end` 补 reason）——不修则合成引导实例打开会话即报 Failed to load history，徽章 hydrate/拖拽/落盘链路全部失效。
+  - 修复：`static-smoke` gate 4-7 鉴权改 cookie jar——新版 dsh 的 query token 单次消费即死，此前 gate 消费 token 后仍带已作废 query token 调 RPC 必 unauthorized（旧版允许复用故此前一直绿）。
+  - CI：`dsh` 钉 `0.3.0-rc.1`（rc.2 2026-12-14 改 web 鉴权语义致 static-smoke 全量 unauthorized，适配后再升）；e2e/smoke job 钉 `ubuntu-24.04`（26.04 runner 上 Playwright 1.58 不支持装 chromium）。
 - **1.26.2**（2026-12-11）
   - 性能：**轮询合并——指数∪自选单请求流**——面板/徽章/指数条三个消费面共用一条行情流（面板关闭时自选取前 12 只，打开取全部，>40 只自动分片），徽章自有 30s 轮询取消。请求预算：面板关·开市 ≈7→3 次/分钟，休市 ≈5→≤1 次/分钟（休市节流 60s），面板开 ≈9-11→4-6 次/分钟，新鲜度不变（开市 20s）。加删自选/水合完成即时触发补拉（含在飞期间 pending 合并），幽灵行自愈从 ≤20s/60s 缩短为即时。
   - 构建：**安装产物 4→1**——host 静态入口改手写两行再导出（普通 ESM 无打包变换，v1.7.0 类双形态漂移面从结构上消失），npm 包体积 776.5→483.7 KB（-38%）；`unit.mjs --static` 60s 双跑退役为入口形态检查；随发版冒烟首次真实拦截一个真源隐式依赖缺陷（normalize.js 未导入 nz，已修复）。

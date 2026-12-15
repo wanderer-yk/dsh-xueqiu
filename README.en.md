@@ -135,6 +135,14 @@ The data layer is defended in depth — safe to leave open for hours:
 
 ## Changelog
 
+## Changelog
+
+- **1.27.0** (2026-12-15)
+  - Testing: **browser E2E rebuild** — migrated from bash+agent-browser to Playwright Test (`e2e/`): webServer-managed synthetic instance (`start-dsh.mjs`), setup project + storageState auth, pageerror crash detection, a single source of truth for selectors (`sel` table), and structured-error environment exemptions (`[login_required]`/`[waf]` etc.). All 17 passing assertions migrated and now gating CI (`e2e-playwright` job, full suite ~1-2.5 min); the old `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser dependency retired. Architecture and pitfalls: `docs/E2E-PLAYWRIGHT.md`.
+  - Plugin: six `data-testid` test anchors in the UI (badge/hd/grip/dock/tab/hot-row) — test selectors decoupled from style classes; no runtime behavior change.
+  - Fixed: seed session template adapted to the new dsh session-format migration chain (v0→v3: drop `agent/inbox/spliced`, add source/role/id to `user/message`, source/usage/surfaceOp to `assistant/message`, reason to `turn/end`) — without this, the synthetic instance failed every session open with "Failed to load history", killing badge hydrate/drag/persistence.
+  - Fixed: `static-smoke` gates 4-7 now authenticate via cookie jar — the new dsh kills query tokens on first use, and gates after token consumption kept calling RPC with the already-spent token (older dsh allowed reuse, which is why it used to pass).
+  - CI: `dsh` pinned to `0.3.0-rc.1` (rc.2 published 2026-12-14 changed web auth semantics, breaking static-smoke wholesale); e2e/smoke jobs pinned to `ubuntu-24.04` (Playwright 1.58 cannot install chromium on the 26.04 runner).
 - **1.26.2** (2026-12-11)
   - Performance: **merged polling — one index∪watchlist quote stream** — the panel, badge and ticker all subscribe to a single shared stream (first 12 watchlist symbols while the panel is closed, all when open, auto-chunked beyond 40); the badge's own 30s polling is gone. Request budget: panel closed/open ≈7→3 upstream requests per minute, closed market ≈5→≤1 (60s closed-market throttle), panel open ≈9-11→4-6 — freshness unchanged (20s while open). Add/remove/watchlist hydration triggers an immediate refetch (in-flight triggers merge into one pending refetch), and ghost-row healing is now immediate instead of ≤20s/60s.
   - Build: **install artifacts 4→1** — the host static entry is now a hand-written two-line re-export (plain ESM, no bundling transform — the v1.7.0 dual-form drift class is structurally gone); npm package size 776.5→483.7 KB (-38%); the 60s `unit.mjs --static` double run retired in favor of an entry shape check; the restored smoke gate immediately caught a real source defect (normalize.js missing `nz` import, fixed).
