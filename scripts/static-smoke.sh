@@ -118,9 +118,8 @@ else
   tail -5 "$BOOT_LOG" | sed 's/^/     /'
   exit 1
 fi
-# 后续关卡的鉴权后缀：新版 dsh 带 ?token=，旧版为空串（URL 不变）
-AUTH=""
-[ -n "$TOKEN" ] && AUTH="?token=$TOKEN"
+# 鉴权统一走 cookie jar（下方 "首页可达"关卡 消费 token 时用 -c 落 jar）——
+# query token 是单次消费语义，消费后即死，不能再作后缀复用（2026-12-14 修复）
 if grep -qi 'error' "$BOOT_LOG"; then
   fail "启动日志含 error:"
   grep -i error "$BOOT_LOG" | head -3 | sed 's/^/     /'
@@ -161,7 +160,7 @@ CAND1=$(printf '%s' "$BOOT" | grep -oE '/plugins/dsh-xueqiu/client\.js[^"'\'' ]*
 REV=$(printf '%s' "$BOOT" | grep -oE 'client\.js\?rev=[0-9a-f]+' | head -1 | sed 's/.*rev=//')
 CAND2="/plugins/dsh-xueqiu/client.js"
 [ -n "$REV" ] && CAND2="/plugins/dsh-xueqiu/client.js?rev=$REV"
-for u in "$CAND0" "$CAND1" "$CAND2" "/plugins/dsh-xueqiu/client.js$AUTH"; do
+for u in "$CAND0" "$CAND1" "$CAND2"; do
   [ -z "$u" ] && continue
   B=$(curl -s -b "$JAR" "http://127.0.0.1:$PORT$u")
   if [[ "$B" == *__ModuleLoader__* ]]; then BUNDLE="$B"; HIT_URL="$u"; break; fi
@@ -198,7 +197,7 @@ fi
 # ---- 6. RPC 真实数据 ----
 say "-- 6/7 /xq-rpc 行情"
 # v1.22.8 起 Origin 必须存在且同源（浏览器对同源 POST 必带 Origin）——模拟真实浏览器调用。
-# 鉴权走 cookie jar（gate 3.5 已消费单次 token 种 cookie）——2026-12-14 起新版 dsh 的
+# 鉴权走 cookie jar（"首页可达"关卡 已消费单次 token 种 cookie）——2026-12-14 起新版 dsh 的
 # query token 消费后即死，这里再带 AUTH query 必 unauthorized（当日本地+CI 全挂实证；
 # 旧版允许 query token 复用，故此前一直绿）
 QUOTE=$(curl -s -m 30 -b "$JAR" -X POST "http://127.0.0.1:$PORT/xq-rpc" -H 'Content-Type: application/json' -H "Origin: http://127.0.0.1:$PORT" -d '{"action":"quote","args":{"symbols":"SH600519"}}')

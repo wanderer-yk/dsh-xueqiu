@@ -40,6 +40,5 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
-    cwd: import.meta.dirname ? undefined : undefined,
   },
 })

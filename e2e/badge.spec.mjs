@@ -103,10 +103,16 @@ test('拖拽：位置生效并持久化（移出预设点）', async ({ page }) 
 })
 
 test('⤡ 拖宽：渲染变宽并持久化 badgeW', async ({ page }) => {
+  // 确定性起点（bash 版同坑）：上一测试可能把徽章拖到视口边缘，grip 目标不可靠
+  await freshAtPreset(page)
   const baseW = await widen(page)
   const badge = page.locator(sel.badge)
   const newW = (await badge.boundingBox()).width
   expect(newW, '渲染宽度应明显变宽').toBeGreaterThan(baseW + 40)
+  // 持久化强断言对齐 bash 版：badgeW > base+20（而非弱化的 >0）
+  await expect
+    .poll(async () => (await rpc(page, 'ui.get')).data.badgeW, { timeout: 15_000 })
+    .toBeGreaterThan(baseW + 20)
 })
 
 test('双击手柄复位：badgeW 回落 null（回归：曾落盘为下限 120）', async ({ page }) => {
@@ -119,7 +125,27 @@ test('双击手柄复位：badgeW 回落 null（回归：曾落盘为下限 120�
     .toBeNull()
 })
 
+// 把徽章泊到右下角（dock tab 条在左上，展开态徽章会盖住 tab 导致点击被拦截——实测 flaky 源）。
+// 泊定后 reload+hydrate，之后的 dock 类测试共享该位置。
+async function parkBadge(page) {
+  let parked = false
+  for (let i = 0; i < 5 && !parked; i++) {
+    await rpc(page, 'ui.set', { badgePos: { x: 1000, y: 600 } })
+    await page.waitForTimeout(1200)
+    const cur = await rpc(page, 'ui.get')
+    parked = cur.data.badgePos && cur.data.badgePos.x === 1000 && cur.data.badgePos.y === 600
+  }
+  if (!parked) throw new Error('badgePos 泊位 5 轮未收敛')
+  await page.goto('/')
+  await page.waitForSelector(sel.badge, { timeout: 45_000 })
+  const badge = page.locator(sel.badge)
+  await expect
+    .poll(() => badge.evaluate((el) => (el.style.left ? 'HYDRATED' : 'PENDING')))
+    .toBe('HYDRATED')
+}
+
 test('面板开关与四 tab', async ({ page }) => {
+  await parkBadge(page)
   const dock = await openDock(page)
   await expect(dock).toBeVisible()
 
@@ -134,6 +160,25 @@ test('搜索 tab 有输入框', async ({ page }) => {
   await openDock(page)
   await page.locator(sel.tab, { hasText: '搜索' }).click()
   await expect(page.locator(sel.dockInput)).toBeVisible({ timeout: 8000 })
+})
+
+test('行情 tab：指数网格与自选数据（review 补迁：bash 版 3 项）', async ({ page }) => {
+  const probe = await rpc(page, 'quote', { symbols: ['SH000001'] })
+  test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——行情数据断言环境豁免`)
+  await openDock(page)
+  // bash 版同款三断言（全局选择器——指数网格/自选表渲染在徽章展开卡片内，不在 dock）：
+  // 指数网格 ≥4 行、每行有数字报价、自选网格非空
+  await expect
+    .poll(() => page.locator('.xq-idxgrid .xq-idxrow').count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(4)
+  const rowsHaveNumbers = await page.evaluate(() => {
+    const rows = document.querySelectorAll('.xq-idxgrid .xq-idxrow')
+    return Array.from(rows).every((r) => /[+-]?\d/.test(r.textContent))
+  })
+  expect(rowsHaveNumbers, '每行指数都有数字报价').toBe(true)
+  await expect
+    .poll(() => page.locator('.xq-wgrid > *').count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(1)
 })
 
 test('热榜 tab 渲染数据', async ({ page }) => {
