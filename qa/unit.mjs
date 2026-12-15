@@ -283,6 +283,39 @@ console.log('== U1 调度与缓存 ==')
   ok(r.ok && r.data.list[0].current === 7, 'cookie_expired 自动重试成功')
 }
 {
+  // 登录态降级记忆（M6，2026-12-15）：首个请求触发 400016 降级后，冷却窗内的后续
+  // 请求在 curl 层直接匿名优先——不再每请求先烧一次登录 cookie（旧行为第二次调用
+  // 仍是 2 次上游：登录 400016 + 匿名重试；新行为 1 次）。
+  // 上游按 stdin 中的登录 cookie 分支：带 xq_a_token=bad 的请求必 400016，匿名请求必成功——
+  // 计数器分支无法区分"登录尝试"与"匿名尝试"（旧行为下第二次请求的登录尝试也会拿到 ok）。
+  // 首请求(600519) = 登录400016 + 匿名成功 = 2 次；第二次请求换 symbol（绕开 quote TTL 缓存）：
+  // 降级记忆生效 = 1 次，总 3；旧行为（无记忆，每请求先烧登录 cookie）总 4
+  const calls = []
+  const shell = {
+    calls,
+    resolve: (s) => s,
+    execute: async (spec) => {
+      const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || spec.command
+      calls.push({ url, stdin: spec.stdin })
+      const loginAttempt = Boolean(spec.stdin && spec.stdin.indexOf('xq_a_token=bad') !== -1)
+      const body = (url.indexOf('batch/quote') !== -1 && loginAttempt)
+        ? '{"error_code":400016,"error_description":"Cookie 失效"}'
+        : quoteBody('X', 7)
+      return { result: async () => ({ exitCode: 0, stdout: { text: body }, stderr: { text: '' } }) }
+    },
+  }
+  const plugin = loadPlugin()
+  const ctx = makeCtx({ shell: shell, files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=bad' }) } })
+  const call = await pluginApi(plugin, ctx)
+  await call('watchlist.get', {})   // 触发 loadLogin
+  const r1 = await call('quote', { symbols: 'SH600519' })   // 首个请求：登录 400016 → 降级匿名重试成功
+  ok(r1.ok && r1.data.list[0].current === 7, 'cookie_expired 自动重试成功')
+  const r2 = await call('quote', { symbols: 'SH600036' })   // 换 symbol 绕开 TTL 缓存：冷却窗内应直接匿名一次成功
+  ok(r2.ok && r2.data.list[0].current === 7, '冷却窗内第二次请求成功')
+  const upstream = shell.calls.filter((c) => c.url.includes('batch/quote')).length
+  ok(upstream === 3, '降级记忆生效（上游=3，旧行为 4）[实际 ' + upstream + ']')
+}
+{
   // seed_blocked 短路（P0-A）：匿名 + 播种失败（种子 URL 空响应）+ 400016 →
   // 不再空转重试 2 轮（旧行为共打 3 次上游），首轮即转译为可操作的 seed_blocked
   const { call, shell } = await fresh([{ match: 'batch/quote', body: () => '{"error_code":400016,"error_description":"Cookie 失效"}' }])

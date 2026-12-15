@@ -488,6 +488,7 @@ return {
     const WIN = typeof process !== "undefined" && process.platform === "win32";
     const CURL = WIN ? "curl.exe" : "curl";
     const NULL_DEV = WIN ? "NUL" : "/dev/null";
+    const CLIENT_BUDGET_MS = 25e3;
     const DEFAULT_WATCHLIST = ["SH600519", "SZ300750", "SZ002594", "SH601318", "00700", "AAPL"];
     const state = { cookie: "" };
     const http = makeHttp({
@@ -500,6 +501,8 @@ return {
     let watchlist = null;
     let uiState = null;
     let login = null;
+    const LOGIN_INVALID_COOLDOWN_MS = 3e5;
+    let loginInvalidUntil = 0;
     let cloudPid = null;
     const dbgRing = [];
     function dbgEvent(kind, detail) {
@@ -558,7 +561,12 @@ return {
     async function ensureCookie(force) {
       if (state.cookie && !force) return state.cookie;
       if (seedDown()) return "";
-      if (cookieSeeding) return cookieSeeding;
+      if (cookieSeeding) {
+        if (!force) return cookieSeeding;
+        await cookieSeeding.catch(function() {
+        });
+        if (seedDown()) return "";
+      }
       const shell = getShell();
       if (!shell) return "";
       cookieSeeding = (async function() {
@@ -640,13 +648,17 @@ return {
     }
     async function curl(url, opts) {
       opts = opts || {};
-      const cookie = opts.cookie !== void 0 ? opts.cookie : opts.anonymous || !login ? await ensureCookie(false) : login.cookie;
+      const loginUsable = login && Date.now() >= loginInvalidUntil;
+      const cookie = opts.cookie !== void 0 ? opts.cookie : opts.anonymous || !loginUsable ? await ensureCookie(false) : login.cookie;
       if (http.canFetch()) {
         try {
+          const t02 = Date.now();
           return await http.request(url, { method: opts.method || "GET", body: opts.body, cookie });
         } catch (e) {
+          if (String(opts.method || "GET").toUpperCase() !== "GET") throw new Error(String(e && e.message || e));
+          const remain = Math.max(3e3, CLIENT_BUDGET_MS - (Date.now() - t0));
           try {
-            return await curlViaShell(url, cookie, opts);
+            return await curlViaShell(url, cookie, Object.assign({}, opts, { timeoutMs: remain }));
           } catch (e2) {
             throw new Error(String(e2 && e2.message || e2));
           }
@@ -658,7 +670,8 @@ return {
       url = String(url).replace(/'/g, "%27");
       const shell = getShell();
       if (!shell) throw new Error("shell 服务不可用，无法访问雪球");
-      let cmd = CURL + " -s --max-time 12 -X " + (opts.method || "GET") + " '" + url + "'";
+      const timeoutMs = opts.timeoutMs || 15e3;
+      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + (opts.method || "GET") + " '" + url + "'";
       cmd += " -H 'User-Agent: " + UA + "'";
       cmd += " -H 'Referer: https://www.xueqiu.com/'";
       cmd += " -H 'Accept: application/json'";
@@ -670,7 +683,7 @@ return {
       if (opts.body) {
         cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, "%27") + "'";
       }
-      const spec = shell.resolve({ command: cmd, timeoutMs: 15e3, stdoutMaxBytes: 4194304, stdin });
+      const spec = shell.resolve({ command: cmd, timeoutMs, stdoutMaxBytes: 4194304, stdin });
       const result = await runShell(shell, spec);
       if (result.exitCode !== 0) {
         throw new Error("curl 失败 (" + result.exitCode + ")");
@@ -725,6 +738,8 @@ return {
           if (err.kind === "cookie_expired" || err.kind === "empty" || err.kind === "empty_kline" || err.kind === "waf") {
             if (err.kind === "cookie_expired" && !anonymous && opts.cookie === void 0 && login) {
               anonymous = true;
+              loginInvalidUntil = Date.now() + LOGIN_INVALID_COOLDOWN_MS;
+              dbgEvent("login-invalid", "cooldown");
             }
             if (err.kind === "waf") {
               if (depth > 0 || opts.cookie !== void 0 || login) {
@@ -1201,6 +1216,7 @@ return {
       const cls = classifyError(plist);
       if (cls) throw new Error("Cookie 校验失败 [" + cls.code + "]: " + cls.desc + "（请确认浏览器处于登录状态后重新复制）");
       login = { cookie, uid, screenName, savedAt: Date.now() };
+      loginInvalidUntil = 0;
       cloudPid = null;
       cache.clear();
       let persistWarning = false;

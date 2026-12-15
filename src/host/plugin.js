@@ -26,6 +26,9 @@ export default {
     const WIN = typeof process !== 'undefined' && process.platform === 'win32'
     const CURL = WIN ? 'curl.exe' : 'curl'
     const NULL_DEV = WIN ? 'NUL' : '/dev/null'
+    // 客户端 call() 超时预算 25s（见 attemptChain 处注释与 scheduler.js 头注释）：
+    // fetch 失败后 shell 兜底按"剩余预算"给 timeoutMs，不再全额 15s
+    const CLIENT_BUDGET_MS = 25000
     const DEFAULT_WATCHLIST = ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL']
 
     const state = { cookie: '' }
@@ -40,6 +43,11 @@ export default {
     let uiState = null
     // 可选登录态：粘贴浏览器 Cookie 后启用（云端自选股）。null = 匿名模式
     let login = null
+    // 登录态降级记忆（M6，2026-12-15）：Cookie 被上游判 400016 失效后的冷却窗。
+    // 旧行为无跨请求记忆：冷却期内每个请求都先带登录 cookie 烧一次 400016 再匿名重试，
+    // 双倍上游请求且加大风控面。login.save 写入新 cookie 时重置。
+    const LOGIN_INVALID_COOLDOWN_MS = 300000
+    let loginInvalidUntil = 0
     let cloudPid = null   // 默认自选组合 pid（首次云端操作时探测并缓存）
 
     // ---- debug 环形事件（P3）：低频关键事件留痕，debug RPC 可查（不含任何 cookie 值）。
@@ -113,7 +121,13 @@ export default {
       if (state.cookie && !force) return state.cookie
       // 播种失败冷却：上游断网/被封时每个请求都打 2 个种子 curl 会形成风暴，失败后 5s 内直接走无 cookie 路径
       if (seedDown()) return ''
-      if (cookieSeeding) return cookieSeeding // 并发去重：同一时刻只播种一次（读盘与播种共用该通道）
+      if (cookieSeeding) {
+        if (!force) return cookieSeeding // 并发去重：同一时刻只播种一次（读盘与播种共用该通道）
+        // force 不搭在途播种（2026-12-15 审查 A3）：在途可能是非 force 的读盘复用路径，
+        // 直接返回会拿到刚被判失效的同源旧 cookie，本轮自愈白烧——等它结算后继续走下方真正播种
+        await cookieSeeding.catch(function () { /* 失败也继续：force 本就是要重试 */ })
+        if (seedDown()) return ''   // 在途失败已进冷却窗：force 也尊重（防种子风暴），本轮走无 cookie 路径
+      }
       const shell = getShell()
       if (!shell) return ''
       cookieSeeding = (async function () {
@@ -206,15 +220,24 @@ export default {
     // cookie 的解析逻辑与登录态判定保持单一出处，两条传输拿到完全一致的 cookie。
     async function curl(url, opts) {
       opts = opts || {}
+      // 登录态降级记忆（M6）：冷却窗内登录 cookie 视为不可用，直接走匿名种子 cookie
+      const loginUsable = login && Date.now() >= loginInvalidUntil
       const cookie = opts.cookie !== undefined ? opts.cookie
-        : (opts.anonymous || !login) ? await ensureCookie(false)
+        : (opts.anonymous || !loginUsable) ? await ensureCookie(false)
         : login.cookie
       if (http.canFetch()) {
         try {
+          const t0 = Date.now()
           return await http.request(url, { method: opts.method || 'GET', body: opts.body, cookie: cookie })
         } catch (e) {
-          // fetch 失败（网络层/超时）：本次请求回退 curl 兜底；降级计数已在 transport 内累计
-          try { return await curlViaShell(url, cookie, opts) } catch (e2) { throw new Error(String((e2 && e2.message) || e2)) }
+          // 非幂等 POST 不做 fetch→shell 二次重放（P0-2 修订）：fetch 超时≠请求未到达，
+          // 重放可能重复写；云端自选 add 是集合语义后果趋零，但"不重放"仍是正确默认，
+          // 上层按既有"失败由下次同步纠正"语义处理
+          if (String(opts.method || 'GET').toUpperCase() !== 'GET') throw new Error(String((e && e.message) || e))
+          // shell 兜底用剩余预算而非全额 15s：fetch 已耗最多 12s，再给 15s 会撞穿
+          // 客户端 25s 预算（attemptChain 注释）/30s 看门狗
+          const remain = Math.max(3000, CLIENT_BUDGET_MS - (Date.now() - t0))
+          try { return await curlViaShell(url, cookie, Object.assign({}, opts, { timeoutMs: remain })) } catch (e2) { throw new Error(String((e2 && e2.message) || e2)) }
         }
       }
       return curlViaShell(url, cookie, opts)
@@ -226,7 +249,10 @@ export default {
       url = String(url).replace(/'/g, '%27')
       const shell = getShell()
       if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
-      let cmd = CURL + " -s --max-time 12 -X " + (opts.method || 'GET') + " '" + url + "'"
+      // 兜底超时：调用方可传剩余预算（curl() 的 fetch 失败路径）；--max-time 比 spec 少 1s，
+      // 让 curl 先于 shell 层超时自行结算，避免挂起请求占槽
+      const timeoutMs = opts.timeoutMs || 15000
+      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + (opts.method || 'GET') + " '" + url + "'"
       cmd += " -H 'User-Agent: " + UA + "'"
       cmd += " -H 'Referer: https://www.xueqiu.com/'"
       cmd += " -H 'Accept: application/json'"
@@ -240,7 +266,7 @@ export default {
       if (opts.body) {
         cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, '%27') + "'"
       }
-      const spec = shell.resolve({ command: cmd, timeoutMs: 15000, stdoutMaxBytes: 4194304, stdin: stdin })
+      const spec = shell.resolve({ command: cmd, timeoutMs: timeoutMs, stdoutMaxBytes: 4194304, stdin: stdin })
       const result = await runShell(shell, spec)
       if (result.exitCode !== 0) {
         // 不回显 stderr：bash 语法错误会把完整命令行（含内部拼接细节）透给调用方
@@ -312,6 +338,10 @@ export default {
           if (err.kind === 'cookie_expired' || err.kind === 'empty' || err.kind === 'empty_kline' || err.kind === 'waf') {
             if (err.kind === 'cookie_expired' && !anonymous && opts.cookie === undefined && login) {
               anonymous = true   // 登录 Cookie 被判失效：先降级匿名重试
+              // 跨请求降级记忆（M6）：冷却窗内后续请求在 curl 层直接匿名优先，
+              // 不再每请求先烧一次登录 cookie（双倍上游请求）
+              loginInvalidUntil = Date.now() + LOGIN_INVALID_COOLDOWN_MS
+              dbgEvent('login-invalid', 'cooldown')
             }
             if (err.kind === 'waf') {
               // 播种昂贵（2 个种子 curl，单种子 10s 上限）：只允许首轮且匿名路径触发
@@ -817,6 +847,7 @@ export default {
       const cls = classifyError(plist)
       if (cls) throw new Error('Cookie 校验失败 [' + cls.code + ']: ' + cls.desc + '（请确认浏览器处于登录状态后重新复制）')
       login = { cookie: cookie, uid: uid, screenName: screenName, savedAt: Date.now() }
+      loginInvalidUntil = 0   // 新 Cookie 写入：清除失效冷却记忆（M6）
       cloudPid = null
       cache.clear()   // 身份切换：匿名期缓存的登录态专属数据（云端自选/财务字段）必须失效
       // 登录写盘失败不阻断登录（会话内仍有效，仅重启后丢失）：记事件 + 返回 persistWarning
