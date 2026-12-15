@@ -1,6 +1,6 @@
 # 浏览器 E2E（Playwright 试点）
 
-> 状态：2026-12-14 全量替换完成——18 断言（badge.spec.mjs 9 测试 + 1 环境豁免）进 CI 门禁
+> 状态：2026-12-14 全量替换完成——旧方案 17 项 pass 断言全量迁移（badge.spec.mjs 10 测试：9 过 + 快讯 1 环境豁免）进 CI 门禁
 > （`e2e-playwright` job），全套件 ~1.1 分钟；旧 `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser 依赖已删。
 > 回滚：revert「ci(e2e)/feat(e2e) 删旧 lane」相关 commit（2026-12-14 当日）。
 
@@ -53,7 +53,7 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
 
 ## 待办（按优先级）
 
-1. ~~迁移其余断言~~（2026-12-14 完成：badge.spec.mjs 全量 9 断言 + 1 环境豁免，1.1 分钟）
+1. ~~迁移其余断言~~（2026-12-15 完成：10 测试——9 过 + 快讯 1 环境豁免，含 review 补迁的行情 3 断言，1.3 分钟）
 2. ~~CI 换血~~（2026-12-14 完成：删旧 `browser-e2e` job、agent-browser 依赖与两个旧脚本；
    用户拍板提前于 20-30 轮样本计划，回滚 = revert）——继续积累新 lane 稳定性样本
 3. ~~data-testid 锚点~~（2026-12-15 完成：plugin.js 六处埋点，sel 表已切换）
