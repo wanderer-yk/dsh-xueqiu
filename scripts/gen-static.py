@@ -133,7 +133,8 @@ def esbuild_host_body():
         die('esbuild 未安装：先 `pnpm install --frozen-lockfile`（host 产物已改由 esbuild 打包）')
     r = subprocess.run(
         ['node', 'scripts/gen-host.mjs'],
-        capture_output=True, text=True, cwd=root)
+        capture_output=True, text=True, encoding='utf-8',  # Windows 默认 cp1252 解码 UTF-8 注释即崩（CI run 49520917566 实证）
+        cwd=root)
     if r.returncode != 0:
         die('esbuild host 打包失败:\n' + (r.stderr or r.stdout))
     out = r.stdout
