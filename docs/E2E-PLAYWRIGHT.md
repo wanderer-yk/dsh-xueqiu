@@ -56,7 +56,8 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
 1. ~~迁移其余断言~~（2026-12-14 完成：badge.spec.mjs 全量 9 断言 + 1 环境豁免，1.1 分钟）
 2. ~~CI 换血~~（2026-12-14 完成：删旧 `browser-e2e` job、agent-browser 依赖与两个旧脚本；
    用户拍板提前于 20-30 轮样本计划，回滚 = revert）——继续积累新 lane 稳定性样本
-3. 本地清理：家目录 `@playwright/test` 摘除；`chromium-1223` 两份缓存（531M）待
+3. ~~data-testid 锚点~~（2026-12-15 完成：plugin.js 六处埋点，sel 表已切换）
+4. 本地清理：家目录 `@playwright/test` 摘除；`chromium-1223` 两份缓存（531M）待
    agent-browser 退役后删除
-4. 远期：受控假 provider 插件（keyless 确定性）、dsh 版本矩阵 + compat lane
+5. 远期：受控假 provider 插件（keyless 确定性）、dsh 版本矩阵 + compat lane
    （参照 dsh-sidenote）
