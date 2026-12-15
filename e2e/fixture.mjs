@@ -49,6 +49,8 @@ export const sel = {
   dock: '[data-testid=xq-dock]',
   tab: '[data-testid=xq-tab]',
   hotRow: '[data-testid=xq-hot-row]',
+  idxRow: '.xq-idxgrid .xq-idxrow', // 行情网格渲染在徽章展开卡片内，plugin.js:1571 未埋点（待补）
+  wgridItem: '.xq-wgrid > *',
   dockInput: '[data-testid=xq-dock] input',
 }
 

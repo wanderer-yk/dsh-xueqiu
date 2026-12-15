@@ -146,7 +146,7 @@ fi
 # ---- 5. client bundle ----
 say "-- 5/7 client bundle 格式"
 # 多候选按序试取（2026-10-23 CI 实证版本差异：部分 dsh 对资源路径强制 ?rev=，缺参 404，
-# 本地同路径 200）：① boot 页自证路径 ② 页面其它插件 src 的 rev 参数复用 ③ 带 AUTH 旧路径
+# 本地同路径 200）：① boot 页自证路径 ② 页面其它插件 src 的 rev 参数复用 ③ 旧 query-token 路径（已删，token 单次消费即死）
 BUNDLE=""
 HIT_URL=""
 TRIED=""

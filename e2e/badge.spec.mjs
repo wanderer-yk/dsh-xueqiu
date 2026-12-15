@@ -1,4 +1,4 @@
-// 徽章全量断言（serial 共享世界态）——迁移自 scripts/browser-interact.sh 全部 18 项。
+// 徽章全量断言（serial 共享世界态）——迁移自 scripts/browser-interact.sh 全部 17 项 pass 断言。
 //
 // 性能设计（2026-12-14）：串行共享一次 setup（徽章挂载+会话视图 ~40s 只做一次），
 // 每条测试只做自己的最小重置；仅拖拽/钳制需要确定性起点（preset 收敛+刷新+hydrate），
@@ -17,16 +17,17 @@ test.beforeEach(async ({ page }) => {
   await openConversation(page)
 })
 
-// 拖拽/钳制专用：确定性起点（preset 收敛→刷新→hydrate→稳定窗）
-async function freshAtPreset(page) {
-  let presetApplied = false
-  for (let i = 0; i < 5 && !presetApplied; i++) {
-    await rpc(page, 'ui.set', { badgePos: PRESET, badgeW: null })
+// ui.set 写入 → 防抖过窗 → 验证，被客户端 saveUi 反扑则重设（5 轮收敛上限）
+async function uiSetUntil(page, patch, verify) {
+  for (let i = 0; i < 5; i++) {
+    await rpc(page, 'ui.set', patch)
     await page.waitForTimeout(1200) // saveUi 800ms debounce 过窗
-    const cur = await rpc(page, 'ui.get')
-    presetApplied = cur.data.badgePos && cur.data.badgePos.x === PRESET.x && cur.data.badgePos.y === PRESET.y
+    if (verify((await rpc(page, 'ui.get')).data)) return
   }
-  if (!presetApplied) throw new Error('badgePos 预设 5 轮未收敛')
+  throw new Error(`ui.set 5 轮未收敛: ${JSON.stringify(patch)}`)
+}
+
+async function reloadAndHydrate(page) {
   await page.goto('/')
   await page.waitForSelector(sel.badge, { timeout: 45_000 })
   const badge = page.locator(sel.badge)
@@ -35,6 +36,13 @@ async function freshAtPreset(page) {
     .toBe('HYDRATED')
   // hydrate 后布局仍在收尾（重渲染窗口内拖拽会被打断）
   await page.waitForTimeout(2500)
+}
+
+// 拖拽/钳制专用：确定性起点（preset 收敛→刷新→hydrate→稳定窗）
+async function freshAtPreset(page) {
+  await uiSetUntil(page, { badgePos: PRESET, badgeW: null }, (d) =>
+    d.badgePos && d.badgePos.x === PRESET.x && d.badgePos.y === PRESET.y)
+  await reloadAndHydrate(page)
 }
 
 // 拖宽两连（resize 与 dblclick 复用）：拖 ⤡ 使 badgeW 落盘 >0，返回拖宽前宽度
@@ -128,20 +136,9 @@ test('双击手柄复位：badgeW 回落 null（回归：曾落盘为下限 120�
 // 把徽章泊到右下角（dock tab 条在左上，展开态徽章会盖住 tab 导致点击被拦截——实测 flaky 源）。
 // 泊定后 reload+hydrate，之后的 dock 类测试共享该位置。
 async function parkBadge(page) {
-  let parked = false
-  for (let i = 0; i < 5 && !parked; i++) {
-    await rpc(page, 'ui.set', { badgePos: { x: 1000, y: 600 } })
-    await page.waitForTimeout(1200)
-    const cur = await rpc(page, 'ui.get')
-    parked = cur.data.badgePos && cur.data.badgePos.x === 1000 && cur.data.badgePos.y === 600
-  }
-  if (!parked) throw new Error('badgePos 泊位 5 轮未收敛')
-  await page.goto('/')
-  await page.waitForSelector(sel.badge, { timeout: 45_000 })
-  const badge = page.locator(sel.badge)
-  await expect
-    .poll(() => badge.evaluate((el) => (el.style.left ? 'HYDRATED' : 'PENDING')))
-    .toBe('HYDRATED')
+  await uiSetUntil(page, { badgePos: { x: 1000, y: 600 } }, (d) =>
+    d.badgePos && d.badgePos.x === 1000 && d.badgePos.y === 600)
+  await reloadAndHydrate(page)
 }
 
 test('面板开关与四 tab', async ({ page }) => {
@@ -169,15 +166,15 @@ test('行情 tab：指数网格与自选数据（review 补迁：bash 版 3 项�
   // bash 版同款三断言（全局选择器——指数网格/自选表渲染在徽章展开卡片内，不在 dock）：
   // 指数网格 ≥4 行、每行有数字报价、自选网格非空
   await expect
-    .poll(() => page.locator('.xq-idxgrid .xq-idxrow').count(), { timeout: 20_000 })
+    .poll(() => page.locator(sel.idxRow).count(), { timeout: 20_000 })
     .toBeGreaterThanOrEqual(4)
-  const rowsHaveNumbers = await page.evaluate(() => {
-    const rows = document.querySelectorAll('.xq-idxgrid .xq-idxrow')
+  const rowsHaveNumbers = await page.evaluate((selRow) => {
+    const rows = document.querySelectorAll(selRow)
     return Array.from(rows).every((r) => /[+-]?\d/.test(r.textContent))
-  })
+  }, sel.idxRow)
   expect(rowsHaveNumbers, '每行指数都有数字报价').toBe(true)
   await expect
-    .poll(() => page.locator('.xq-wgrid > *').count(), { timeout: 20_000 })
+    .poll(() => page.locator(sel.wgridItem).count(), { timeout: 20_000 })
     .toBeGreaterThanOrEqual(1)
 })
 
