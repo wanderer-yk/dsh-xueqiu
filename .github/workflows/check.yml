@@ -104,11 +104,18 @@ jobs:
         # P0-C：真连雪球的 live 步骤只在每日定时/手动触发跑——PR 上匿名通道被出口 IP
         # 风控拦截时会掩盖真正的结构性回归；离线套件（上方）每次 PR 仍全量跑
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        # 2026-12-15：GitHub 出口 IP 恒被雪球边缘拦截（2026-10-23 tag strict 三连实证，
+        # 与 static-smoke SMOKE_LIVE=warn 同源），此步骤在 GH 上匿名通道不可能稳定成功——
+        # 每日定时天天红已淹没有效信号（狼来了）。降级为不挡灯的观测输出：
+        # 接口结构变更的硬门禁由 live-contract（带 XQ_COOKIE secret）承担。
+        continue-on-error: true
         run: node qa/live.mjs
       # 真 Win10 老用户环境：DSH win32 层在无 pwsh 7 时回退 powershell.exe(5.1)。
       # XQ_FORCE_PS51=1 强制测试桩走同款回退 + UTF-8 编码声明（5.1 OEM 代码页防中文乱码）。
       - name: Live API test via Windows PowerShell 5.1 fallback (real Xueqiu)
+        # 同上：观测不挡灯（匿名通道在 GH IP 恒被拦）
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
         run: node qa/live.mjs
         env:
           XQ_FORCE_PS51: '1'
