@@ -14,8 +14,8 @@
 ## 发布流程
 
 0. **硬关卡：HEAD 的 CI 必须 success**（`gh run list --limit 1`），红灯禁止发版。
-1. 定版本：无 feat → patch；含 feat → minor。changelog 只维护 `README.md`「📋 更新日志」
-   与 `README.en.md`「## Changelog」两处。
+1. 定版本：无 feat → patch；含 feat → minor。changelog 只维护 `CHANGELOG.md`
+   （2026-12-15 起从双语 README 拆出，README 只留指针）。
 2. 提交改动 → `npm version x.y.z --no-git-tag-version` → commit `chore: release vX.Y.Z`
    → push main。
 3. `git tag -a vX.Y.Z -m "vX.Y.Z — 一句话主题" && git push origin vX.Y.Z`，等 CI 绿。
@@ -32,3 +32,11 @@
 
 - Conventional commits：`fix:` / `feat:` / `refactor:` / `docs:` / `fix(ci):` / `chore:`。
 - 生成物（dynamic/*、src/client/index.js）随真源改动一并提交；`src/index.js` 是手写再导出。
+
+## 功能维护策略（2026-12-15 起）
+
+- **7×24 快讯处于维护降级**：上游要求登录且 Cookie 约 3 天过期，匿名通道被拒。
+  除安全修复外不投入专项维护；失效路径保证"面板明确提示"即可。不要为它扩功能。
+  （对应 UI 侧失效提示已存在；发版说明里无需重复声明。）
+- 更新日志只维护 `CHANGELOG.md`（2026-12-15 从双语 README 拆出）；README/README.en
+  只留指向 CHANGELOG 的指针。
