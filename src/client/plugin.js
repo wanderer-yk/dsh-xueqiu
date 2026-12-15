@@ -178,7 +178,10 @@ export default {
       const [noLib, setNoLib] = React.useState(false)
       const aOpenRef = useAOpen()   // K线滚动活性的开市门（真实 status，节假日感知）
       const propsRef = React.useRef(null)
-      propsRef.current = { rows: rows, onNeedEarlier: onNeedEarlier, symbol: props.symbol, period: props.period }
+      // live=false：静态快照（工具卡片）——不订阅 bar 轮询。卡片随历史消息常驻且数量随
+      // 对话线性增长，每卡 3 次/分且 begin=now 绕过 host 缓存（ttl=0），多卡长会话请求
+      // 随卡片数线性放大（2026-12-15 审查 M1）；详情页图表默认 live 轮询不变
+      propsRef.current = { rows: rows, onNeedEarlier: onNeedEarlier, symbol: props.symbol, period: props.period, live: props.live !== false }
 
       // v1.22.10 起周期切换只清 kline 数据不重建详情骨架，图表可能先以空 rows 挂载、
       // 数据后到——与 MinuteChart 的 hasData 同款门控：空数据不建图，rows 到达时重建
@@ -223,6 +226,11 @@ export default {
           // 进行中的 bar）。以图表缓冲末根（getDataList，含右拖前插的全部历史）为准，升序逐根
           // 比对，值有变化才触发（防每 20s 无谓重绘）。开市门 + 页面隐藏暂停同详情活性。
           subscribeBar: function (p) {
+            if (propsRef.current.live === false) {
+              // 静态快照：一次性喂入已有最后一根即返回，不建轮询
+              try { if (boxRef.current) boxRef.current.__xqTickInfo = { gate: 'static', at: Date.now() } } catch (e) { /* ignore */ }
+              return
+            }
             const cb = p.callback
             const boxEl = boxRef.current   // 闭包捕获节点（卸载时 React 会置 null ref）
             // 诊断钩子（浏览器 e2e/排障用）：画布内容无法从 DOM 断言，在图表容器上记录最近一次
@@ -1695,7 +1703,7 @@ export default {
       }, [])
       return el('div', { ref: wrap, className: 'xq-klc-lazy', style: { minHeight: visible ? 0 : '120px' } },
         visible
-          ? el(KlineChart, { symbol: props.symbol, rows: props.rows })
+          ? el(KlineChart, { symbol: props.symbol, rows: props.rows, live: false })
           : el('div', { className: 'xq-klc-ph', style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: '120px', color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px' } },
               '↕ 图表已休眠（滚入视口自动恢复）'))
     }
