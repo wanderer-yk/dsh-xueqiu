@@ -14,6 +14,7 @@ import { stableStateDir, pickCloudPid } from './paths.js'
 import { makeHttp } from './transport.js'
 
 export default {
+  // timer 服务提供 ctx.timeout / ctx.interval（调度闸门、看门狗、轮询全部经由它）
   inject: ['timer'],
   apply(ctx) {
     const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -405,7 +406,9 @@ export default {
         symbol: symbol, period: period, type: 'before', begin: begin,
         count: -count, indicator: 'kline,pe,pb,ps,pcf,market_capital'
       }, { ttl: (args.begin > 0) ? 0 : (period === 'day' ? 300000 : 30000) })   // 前插 begin 几乎不重复：零复用价值，不占缓存
-      return mapKline(data)
+      // 周期回填：mapKline 只管行归一（成功/失败均为 period:null），这里补上白名单化后的
+      // 真实周期——客户端工具卡片用它显示周期丸（v1.27 前恒 null，非日K卡片恒显"日K"）
+      return Object.assign(mapKline(data), { period: period })
     }
 
     async function actMinute(args) {
@@ -800,7 +803,8 @@ export default {
           throw new Error('Cookie 已过期（登录令牌有效期已过），请重新登录雪球后复制新 Cookie')
         }
       }
-      if (!uid && jar.u) uid = jar.u
+      // uid 只信 JWT：不再回退 jar.u——播种链的 u 是 Date.now()+随机数（设备指纹式假 id），
+      // 回退会把它当用户 id 持久化并在 debug RPC 里误导排障（2026-12-15 审查修正）
       // 远端校验 + 探测默认自选组合（不走 getJSON 重试链，校验失败直接报给用户）
       const url = BASE + '/v5/stock/portfolio/list.json' + toQuery({ system: 'true' })
       let plist

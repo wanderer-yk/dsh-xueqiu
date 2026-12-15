@@ -20,9 +20,8 @@ export function loadPlugin() {
   return new Function(src)() // -> { inject, apply }
 }
 
-// 静态形态加载器：import 生成的单文件 ESM（src/index.js）。
-// unit.mjs --static 用它把整套单测对静态安装形态再跑一遍——动态/静态由同一批
-// 模块捆绑生成，但包装形态不同（v1.7.0「动态三轮自测全绿、静态装即崩」的防线）。
+// 静态形态加载器：import 手写的 ESM 入口（src/index.js，宿主直载形态）。
+// qa/host-entry.mjs 用它断言静态入口可达/形态完整（原 unit.mjs --static 全套重跑的替代防线）。
 // 插件对象是模块单例，但全部状态都活在 apply(ctx) 闭包内——对每个测试 ctx
 // 重新 apply 即得相互隔离的实例。
 export async function loadStaticPluginLoader() {

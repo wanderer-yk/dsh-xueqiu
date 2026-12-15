@@ -1,11 +1,9 @@
-// 离线单测：mock shell，不发真实网络请求。运行: node qa/unit.mjs（动态形态）
-// 或 node qa/unit.mjs --static（静态安装形态 src/index.js——两形态同一批断言，
-// 防「动态好、静态崩」的 v1.7.0 类回归）。
-import { loadPlugin, loadStaticPluginLoader, makeCtx, pluginApi } from './mock-ctx.js'
+// 离线单测：mock shell，不发真实网络请求。运行: node qa/unit.mjs
+// （静态安装形态不再双跑：src/index.js 是手写两行再导出，host-entry.mjs 已断言入口形态，
+// gen-static --check 保证生成物与真源字节一致——v1.7.0 类包装层回归已结构性消失）
+import { loadPlugin, makeCtx, pluginApi } from './mock-ctx.js'
 
-const FORM = process.argv.includes('--static') ? 'static' : 'dynamic'
-const loadPluginForForm = FORM === 'static' ? await loadStaticPluginLoader() : loadPlugin
-console.log('== 形态: ' + FORM + ' ==')
+console.log('== 形态: dynamic ==')
 
 let pass = 0, fail = 0
 function ok(cond, name) { if (cond) { pass++; console.log('  ✅ ' + name) } else { fail++; console.log('  ❌ ' + name) } }
@@ -42,7 +40,7 @@ const WLSJ = (syms) => JSON.stringify({ symbols: syms, lastSyncAt: 0 })
 const quoteBody = (sym, cur) => JSON.stringify({ error_code: 0, data: { items: [{ market: { status_id: 1 }, quote: { symbol: sym, name: 'T', current: cur, percent: 1 } }] } })
 
 async function fresh(scripts, files) {
-  const plugin = loadPluginForForm()
+  const plugin = loadPlugin()
   const shell = scripts ? scriptShell(scripts) : undefined
   const ctx = makeCtx({ shell, files })
   const call = await pluginApi(plugin, ctx)
@@ -178,7 +176,7 @@ console.log('== U1 调度与缓存 ==')
   // 注销写盘失败回滚：saveLogin 透传写错误 → logout 回滚内存身份并报错，
   // 磁盘旧 cookie 与内存保持一致（旧实现 saveLogin 吞错使回滚成为死代码，写失败时
   // 内存已清、磁盘残留 cookie，重启后"已注销身份复活"）
-  const plugin = loadPluginForForm()
+  const plugin = loadPlugin()
   const ctx = makeCtx({ files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=ROLLBACK1; u=7' }) } })
   let failWrites = false
   const origGet = ctx.get.bind(ctx)
@@ -203,7 +201,7 @@ console.log('== U1 调度与缓存 ==')
 {
   // login.save 写盘失败降级：登录仍成功（会话内有效）但返回 persistWarning=true——
   // 静默降级会让磁盘上的旧账号 cookie 在重启后悄然复活，UI 需可见信号提示重新登录
-  const plugin = loadPluginForForm()
+  const plugin = loadPlugin()
   const ctx = makeCtx({
     files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=OLDACC; u=1' }) },
     shell: scriptShell([{ match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' }]),
@@ -431,7 +429,7 @@ console.log('== U7 缓存淘汰（F4）==')
   const scripts = []
   for (let i = 0; i < 230; i++) scripts.push({ match: 'sym' + i + '&', body: quoteBody('X' + i, i) })
   scripts.push({ match: 'symbol=', body: () => quoteBody('X' + (scripts.n = (scripts.n || 0)), 1) })
-  const plugin = loadPluginForForm()
+  const plugin = loadPlugin()
   const shell = scriptShell(scripts.map((s) => ({ ...s, match: 'batch/quote' })))
   // 不同 symbol 集合产生不同 URL key
   const shell2 = { resolve: (s) => s, run: async (spec) => {
@@ -472,7 +470,7 @@ console.log('== U8 看门狗超时路径 ==')
       return Promise.resolve({ exitCode: 0, stdout: { text }, stderr: { text: '' } })
     },
   }
-  const plugin = loadPluginForForm()
+  const plugin = loadPlugin()
   const ctx = makeCtx({ shell: semiHungShell })
   const call = await pluginApi(plugin, ctx)
   const t0 = Date.now()

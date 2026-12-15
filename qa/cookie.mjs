@@ -34,11 +34,6 @@ async function seedWith(perUrl) {
   await h({ action: 'quote', args: { symbols: 'SH600519' } })
   return { calls: shell.calls, ctx }
 }
-const seededCookie = (ctx) => {
-  // 从 mock fs 不可见（state.cookie 在闭包里）——用 debug RPC 拿状态
-  return null
-}
-
 console.log('== C1 种子回退链 ==')
 {
   const { calls } = await seedWith([
