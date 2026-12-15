@@ -157,19 +157,19 @@ dsh-xueqiu/
 ├── src/                     # ✍️ 手写真源（真 ESM 模块，qa 直接 import 直测）
 │   ├── host/                #   Host：plugin.js 入口 + util/cache/scheduler/classify/normalize/jwt/paths
 │   └── client/              #   Client：plugin.js 入口 + pure/transport/css/poll/ui-store/parse/chart-styles
-├── src/index.js             # ⚙️ 生成：静态安装形态（单文件 ESM）
+├── src/index.js             # ✍️ 手写：静态安装入口（真 ESM 再导出，宿主直接加载）
 ├── src/client/index.js      # ⚙️ 生成：静态 bundle（__ModuleLoader__ 工厂 + vendored KLineChart）
 ├── dynamic/
-│   ├── host.js              # ⚙️ 生成：动态插件形态（函数体）
+│   ├── host.js              # ⚙️ 生成：动态插件形态（函数体，esbuild 打包）
 │   └── client.js            # ⚙️ 生成：动态插件形态（函数体）
-├── scripts/gen-static.py    # 迷你 bundler：src/ 模块 → 四个安装形态产物 + drift 校验
+├── scripts/gen-static.py    # 打包器：host 产物 esbuild 打包；client 产物模块拼接；drift 校验
 ├── package.json             # bundle 声明（dsh.bundle / dsh.client）
 └── cordis.patch.yml         # bundle 层插入
 ```
 
-单一真源在 `src/{host,client}/*.js`：改完跑 `npm run generate` 重新生成四个安装形态，
-`npm run check:fast` 会校验无 drift。整套离线单测以两种形态各跑一遍
-（`node qa/unit.mjs` 动态 / `--static` 静态），防止「动态好、静态崩」的包装层回归。
+单一真源在 `src/{host,client}/*.js`：改完跑 `npm run generate` 重新生成三个产物
+（host 静态形态是手写的 `src/index.js` 直载，无产物），
+`npm run check:fast` 会校验无 drift。
 
 ## ❓ FAQ
 

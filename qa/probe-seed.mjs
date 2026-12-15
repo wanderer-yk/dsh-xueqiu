@@ -13,8 +13,8 @@
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 
-// UA 单一真源：从 dynamic/host.js 提取（与本插件真实请求完全一致，防测试漂移）
-const hostSrc = readFileSync(new URL('../dynamic/host.js', import.meta.url), 'utf8')
+// UA 单一真源：从 src/host/plugin.js 提取（真源优先于生成物，免疫打包器引号/格式变化）
+const hostSrc = readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8')
 const uaMatch = /const UA = '([^']+)'/.exec(hostSrc)
 if (!uaMatch) { console.error('host.js 中未找到 UA 常量（锚点漂移）'); process.exit(1) }
 const UA = uaMatch[1]

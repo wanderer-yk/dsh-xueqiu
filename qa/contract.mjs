@@ -15,10 +15,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 const BASE = 'https://stock.xueqiu.com'
-// UA 单一真源：从 dynamic/host.js 提取——契约测试自称"与插件相同请求路径"，
+// UA 单一真源：从 src/host/plugin.js 提取——契约测试自称"与插件相同请求路径"，
 // 旧硬编码 Chrome/126 曾与实现的 Chrome/120 漂移（评审发现），测试保真度打折。
-const UA_MATCH = /const UA = '([^']+)'/.exec(readFileSync(new URL('../dynamic/host.js', import.meta.url), 'utf8'))
-if (!UA_MATCH) { console.error('❌ host.js 中未找到 UA 常量（锚点漂移）'); process.exit(1) }
+// 2026-12-15 改读真源（真源优先于生成物，免疫打包器引号/格式变化）。
+const UA_MATCH = /const UA = '([^']+)'/.exec(readFileSync(new URL('../src/host/plugin.js', import.meta.url), 'utf8'))
+if (!UA_MATCH) { console.error('❌ src/host/plugin.js 中未找到 UA 常量（锚点漂移）'); process.exit(1) }
 const UA = UA_MATCH[1]
 
 // ---- Cookie 解析 ----

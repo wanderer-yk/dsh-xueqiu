@@ -35,6 +35,9 @@ jobs:
         # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
         # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
         run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm
+      - name: Install dependencies
+        # gen-static.py 的 host 产物改由 esbuild 打包（2026-12-15），drift 校验依赖 devDependencies
+        run: pnpm install --frozen-lockfile
       - name: Source sync + syntax gates
         run: |
           python3 scripts/gen-static.py --check
@@ -92,6 +95,13 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - name: Install pnpm
+        # windows job 原本零依赖（qa 直跑 node: 内置）；gen-static host 产物改 esbuild 后需 pnpm install。
+        # dsh CLI 无需安装：live 步骤的 pwsh 由 node 子进程自行 spawn。
+        run: npm i -g pnpm
+      - name: Install dependencies
+        # gen-static.py 的 host 产物改由 esbuild 打包（2026-12-15），drift 校验依赖 devDependencies
+        run: pnpm install --frozen-lockfile
       - name: Source sync + syntax gates
         run: |
           python scripts/gen-static.py --check
