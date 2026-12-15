@@ -1,0 +1,4 @@
+# 单包仓库也用 workspace yaml 承载 pnpm 设置：pnpm v11 起 package.json 的
+# "pnpm" 字段不再读取（CI run 49520458678 WARN 实证），v10/v11 均读本文件。
+onlyBuiltDependencies:
+  - esbuild
