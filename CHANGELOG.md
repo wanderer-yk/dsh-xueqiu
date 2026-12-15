@@ -5,7 +5,6 @@
 
 ## 📋 更新日志
 
-## 📋 更新日志
 
 - **1.27.0**（2026-12-15）
   - 测试：**浏览器 E2E 体系换血**——从 bash+agent-browser 迁移到 Playwright Test（`e2e/` 目录）：webServer 托管合成引导实例（`start-dsh.mjs`）、setup project + storageState 鉴权、pageerror 崩塌检测、选择器单一真源（`sel` 表）、结构化错误码环境豁免（`[login_required]`/`[waf]` 等）。17 项 pass 断言全量迁移并进 CI 门禁（`e2e-playwright` job，全套件 ~1-2.5 分钟）；旧 `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser 依赖退役。架构与踩坑见 `docs/E2E-PLAYWRIGHT.md`。
@@ -219,7 +218,6 @@
 
 ## Changelog (English)
 
-## Changelog
 
 - **1.27.0** (2026-12-15)
   - Testing: **browser E2E rebuild** — migrated from bash+agent-browser to Playwright Test (`e2e/`): webServer-managed synthetic instance (`start-dsh.mjs`), setup project + storageState auth, pageerror crash detection, a single source of truth for selectors (`sel` table), and structured-error environment exemptions (`[login_required]`/`[waf]` etc.). All 17 passing assertions migrated and now gating CI (`e2e-playwright` job, full suite ~1-2.5 min); the old `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser dependency retired. Architecture and pitfalls: `docs/E2E-PLAYWRIGHT.md`.
