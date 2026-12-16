@@ -1625,8 +1625,10 @@ export default {
     function Ticker() {
       const [indices, setIndices] = React.useState([])
       React.useEffect(function () {
-        // 指数条接入共享轮询层（原 30s 自有轮询；隐藏暂停/回前台刷新由共享层统一处理）
-        return subscribeQuotes(function (list) { setIndices(list) })
+        // 指数条接入共享轮询层（原 30s 自有轮询；隐藏暂停/回前台刷新由共享层统一处理）。
+        // 只取指数：共享流是 指数∪自选 全量，不过滤会把自选股混进氛围行
+        // （P3 合并时漏掉过滤的回归，2026-12-16 用户实证修复）
+        return subscribeQuotes(function (list) { setIndices(splitQuotes(list).idxRows) })
       }, [])
       if (!indices.length) return null
       const kids = indices.map(function (q) {
