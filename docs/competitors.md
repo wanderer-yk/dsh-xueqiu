@@ -103,7 +103,7 @@
 
 1. **雪球数据源独占**：腾讯系两家、新浪、东财、Yahoo 各有归属，**雪球只有我们**。雪球的差异化资产——登录态、云端自选同步、KOL / 组合等雪球特有数据——没有第二家做，这是护城河而非红海。
 2. **UI 军备竞赛在腾讯系**：dsh-stock-terminal（全局皮肤 + 跑马灯 + K 线弹窗 + 持仓 + 拼音搜索）功能密度最猛，dsh-stock-watch 16 版迭代最快。我们的**区域模式徽章**路线（ambient 感知、不抢焦点）与它们的顶栏 / 弹窗路线错位，不必跟进对拼。
-3. **工程化标杆是 dsh-us-stocks**：其 before/after benchmark 写法（同任务对照实测、可复现命令）值得 README 借鉴——我们已有 feature-matrix（56×3 断言）、static-smoke（7 门）、browser-interact（真实鼠标，已迁 Playwright）三套测试，完全可以包装成同等分量的卖点。
+3. **工程化标杆是 dsh-us-stocks**：其 before/after benchmark 写法（同任务对照实测、可复现命令）值得 README 借鉴——我们已有 feature-matrix（56×3 断言）、static-smoke（7 门）、Playwright e2e（原 browser-interact 真实鼠标断言已迁移）三套测试，完全可以包装成同等分量的卖点。
 4. **两个无人占据的空档**：
    - **港美股 + 雪球组合 / KOL 数据**维度无竞品；
    - **测试完备度**维度无竞品（全场没有一个竞品在 README 展示测试体系）。

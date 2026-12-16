@@ -12,7 +12,7 @@
 #   5. GET /plugins/dsh-xueqiu/client.js    — 200 且是 __ModuleLoader__ 工厂格式
 #   6. POST /xq-rpc quote                   — 真实行情返回 ok
 #   7. 栅栏: 恶意 Origin 得 403
-# 可选: 环境变量 SMOKE_BROWSER=1 且装有 agent-browser 时，追加浏览器徽章检查。
+# 安装源默认 npm pack 解包目录（真实复现 npm 安装路径，files 白名单生效）；SMOKE_SRC=dir 装本地目录。
 #
 # 数据关卡分级（P0-C）：SMOKE_LIVE=strict（默认，本地/发版 tag）上游错误一律 FAIL；
 # SMOKE_LIVE=warn（CI PR 路径）时上游风控类错误降级为 UPSTREAM_BLOCKED 警告——

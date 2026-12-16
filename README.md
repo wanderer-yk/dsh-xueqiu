@@ -94,6 +94,8 @@ dsh plugin --profile web add ./dsh-xueqiu
 
 ### 方式二：动态插件（已实测）
 
+> 注意：本方式需要 **git clone 本仓库或从 GitHub 源安装**（`dsh plugin add github:wanderer-yk/dsh-xueqiu` 亦可）——npm 包不含 `dynamic/` 目录。
+
 本仓库 `dynamic/` 目录提供**已实测可用**的动态 Cordis 插件源码（`host.js` + `client.js`）。在任意 DSH 会话中让 Agent 加载即可：
 
 ```

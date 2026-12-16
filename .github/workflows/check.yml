@@ -71,6 +71,14 @@ jobs:
         run: node qa/contract.mjs
         env:
           XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
+      - name: Live API test via fetch main path (production default transport)
+        # 复审 P2 盲区补账：生产默认走 fetch 主路径，但此前 CI 真网络只验证过 curl 兜底路径
+        # （mock-ctx 默认 XQ_TRANSPORT=curl）。此步让 fetch 主路径每日真连一次；
+        # 观测期不挡灯（GH 出口 IP 风控背景下首日结果未知），数据稳定后可转 strict
+        continue-on-error: true
+        run: node qa/live.mjs
+        env:
+          XQ_TRANSPORT: fetch
       - name: Live API test
         run: node qa/live.mjs
 

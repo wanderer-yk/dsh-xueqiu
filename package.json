@@ -27,7 +27,6 @@
   "exports": {
     ".": "./src/index.js",
     "./client": "./src/client/index.js",
-    "./dynamic/*": "./dynamic/*",
     "./package.json": "./package.json"
   },
   "dsh": {

@@ -416,7 +416,7 @@ function makeHttp(opts) {
   }
   async function request(url, o) {
     o = o || {};
-    const method = o.method || "GET";
+    const method = /^(GET|POST)$/i.test(o.method) ? String(o.method).toUpperCase() : "GET";
     const headers = {
       "User-Agent": UA,
       "Referer": "https://www.xueqiu.com/",
@@ -428,11 +428,13 @@ function makeHttp(opts) {
     let text = "";
     try {
       const res = await fetchImpl(url, { method, headers, body: o.body || void 0, signal: AbortSignal.timeout(timeoutMs) });
+      const len = Number(res.headers && res.headers.get && res.headers.get("content-length")) || 0;
+      if (len > 4194304) throw new Error("响应过大 (" + len + "B)");
       text = await res.text();
     } catch (e) {
       throwCount++;
       if (throwCount >= 3) degradeUntil = now() + 12e4;
-      throw new Error("fetch 失败: " + String(e && e.message || e));
+      throw new Error("fetch 失败");
     }
     if (isWafHtml(text)) {
       degradeUntil = now() + 3e5;
@@ -654,7 +656,7 @@ return {
       if (!shell) throw new Error("shell 服务不可用，无法访问雪球");
       const timeoutMs = opts.timeoutMs || 15e3;
       const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : "GET";
-      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + method + " '" + url + "'";
+      let cmd = CURL + " -s -L --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + method + " '" + url + "'";
       cmd += " -H 'User-Agent: " + UA + "'";
       cmd += " -H 'Referer: https://www.xueqiu.com/'";
       cmd += " -H 'Accept: application/json'";

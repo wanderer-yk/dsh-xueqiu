@@ -81,6 +81,8 @@ Restart `dsh web` once after adding (plugin rows are discovered at startup), the
 
 ### Option 2: Dynamic plugin (battle-tested)
 
+> Note: this path requires **cloning the repo or installing from the GitHub source** (`dsh plugin add github:wanderer-yk/dsh-xueqiu` also works) — the npm package does not include `dynamic/`.
+
 The `dynamic/` directory ships tested dynamic Cordis plugin sources (`host.js` + `client.js`). Ask any DSH agent session to load them:
 
 ```

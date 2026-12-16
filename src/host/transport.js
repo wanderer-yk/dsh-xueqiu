@@ -42,7 +42,8 @@ export function makeHttp(opts) {
   // HTML 挑战页会标记降级但仍原样返回，由 getJSON 归类为 [waf] 走重播种链。
   async function request(url, o) {
     o = o || {}
-    const method = o.method || 'GET'
+    // method 白名单与 curl 路径同款（M8 防御纵深对称化；当前调用点仅 GET/POST）
+    const method = /^(GET|POST)$/i.test(o.method) ? String(o.method).toUpperCase() : 'GET'
     const headers = {
       'User-Agent': UA,
       'Referer': 'https://www.xueqiu.com/',
@@ -56,11 +57,16 @@ export function makeHttp(opts) {
     try {
       // AbortSignal.timeout 在 engines>=18 恒存在（无 fetch 环境已由 canFetch 恒走 curl）
       const res = await fetchImpl(url, { method: method, headers: headers, body: o.body || undefined, signal: AbortSignal.timeout(timeoutMs) })
+      // 响应体上限与 curl 路径 stdoutMaxBytes(4MB) 对齐（审查 P2-#8：恶意/异常上游无界占内存）
+      const len = Number(res.headers && res.headers.get && res.headers.get('content-length')) || 0
+      if (len > 4194304) throw new Error('响应过大 (' + len + 'B)')
       text = await res.text()
     } catch (e) {
       throwCount++
       if (throwCount >= 3) degradeUntil = now() + 120000
-      throw new Error('fetch 失败: ' + String((e && e.message) || e))
+      // 固定文案：undici 内部错误细节（IP/TLS 原文）不外泄——与 curl 路径"不回显 stderr"同款决策
+      // （审查 P2-#7②；原始信息随 throwCount 进降级窗口统计，如需排障看 dbgRing 的 retry/rpc-fail）
+      throw new Error('fetch 失败')
     }
     if (isWafHtml(text)) {
       degradeUntil = now() + 300000   // 5 分钟降级：疑似 TLS 指纹被 WAF 识别
@@ -72,7 +78,10 @@ export function makeHttp(opts) {
   }
 
   // 匿名种子：进程内 fetch 读 set-cookie（响应头 API 需 Node ≥19 的 getSetCookie；
-  // 缺失或失败返回 null，调用方落到既有 curl 播种链）。头组合与 curl 播种一致
+  // 缺失或失败返回 null，调用方落到既有 curl 播种链）。头组合与 curl 播种一致。
+  // 已知差异（审查 P2-#11②，有意不修）：curl -D - 汇总每一跳的 Set-Cookie，
+  // getSetCookie 只含最终响应——中间跳的 acw_tc 类 cookie fetch 播种拿不到；
+  // 缓解：种子链只判 xq_a_token、缺 u 时补随机值，且首候选 /hq 无重定向。
   // （浏览器导航指纹，见 plugin.js ensureCookie 注释）。
   async function fetchSeed(url) {
     if (!fetchImpl || typeof AbortSignal === 'undefined' || !AbortSignal.timeout) return null

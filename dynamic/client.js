@@ -738,8 +738,11 @@ return {
         const wl = watchlistRef.symbols
         const cap = (typeof ui !== 'undefined' && ui && ui.open) ? wl.length : Math.min(wl.length, 12)
         const out = INDEX_SYMBOLS.slice()
-        for (let i = 0; i < cap && i < wl.length; i++) if (!INDEX_SET[wl[i]]) out.push(wl[i])
-        return out.sort()   // 排序保证缓存 key 稳定（quote RPC 的 TTL key = 逗号串）
+        const extras = []
+        for (let i = 0; i < cap && i < wl.length; i++) if (!INDEX_SET[wl[i]]) extras.push(wl[i])
+        // 只排自选段（缓存 key 稳定性不变）；指数前缀保持 README 宣称顺序（上证/深证/创业/科创50）
+        // ——旧实现整表排序把科创50推到第2位，三个指数消费面全部错位（2026-12-16 复审）
+        return out.concat(extras.sort())
       },
       chunkSize: 40,
       interval: function (fn, ms) { return ctx.interval(fn, ms) },
@@ -2202,7 +2205,11 @@ return {
         badgeDrag = null
         badgeMoved = false
         try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId) } catch (err) { /* ignore */ }
-        if (!moved) { ui.set({ open: !ui.open }); return }
+        if (!moved) {
+          ui.set({ open: !ui.open })
+          try { subscribeQuotes.trigger() } catch (e) { /* ignore */ }   // 打开面板立即拉一轮（自选>12 只时 13+ 只不再等下一 tick）
+          return
+        }
         if (pos) {
           ui.set({ badgePos: pos })   // 松手一次性提交
           saveUi()   // 落盘（debounce）——徽章交互常态发生在面板关闭时，DockPanel 未挂载、无订阅者代为落盘
@@ -2273,7 +2280,11 @@ return {
         role: 'button', tabIndex: 0, 'aria-label': '行情区域：点击或按回车开合面板',
         onKeyDown: function (e) {
           // a11y 最小集（2026-12-15 审查 F5）：键盘开合与点击同语义（拖拽仍为 pointer 专属）
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ui.set({ open: !ui.open }) }
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            ui.set({ open: !ui.open })
+            try { subscribeQuotes.trigger() } catch (e2) { /* ignore */ }
+          }
         },
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp,
         // 触屏被系统手势抢占时只清理复位：误走 onUp 的 !moved 分支会 toggle 面板开合
@@ -2313,7 +2324,7 @@ return {
           el('span', { key: 'p', className: colorOf(q.percent) }, fmtPct(q.percent))
         ])
       })
-      return el('div', { className: 'xq-ticker', onClick: function () { ui.set({ open: true }) } }, kids)
+      return el('div', { className: 'xq-ticker', onClick: function () { ui.set({ open: true }); try { subscribeQuotes.trigger() } catch (e) { /* ignore */ } } }, kids)
     }
 
     // 工具卡片共用（四卡同构接缝）：useToolResult 解析 block（useMemo 缓存，流式更新重渲染

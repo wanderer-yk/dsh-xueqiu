@@ -247,7 +247,9 @@ export default {
       // method 白名单（审查 M8）：URL/body/cookie 已消毒，唯独 method 此前裸拼——
       // 当前调用点均为内部常量，白名单是防未来外源输入的 1 行加固
       const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : 'GET'
-      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + method + " '" + url + "'"
+      // -L 与 fetch 路径 redirect:'follow' 对齐（审查 P2-#1：数据链无 -L 时上游 302
+      // 两路径分类不同——fetch 到目标页归 [waf]，curl 得空 body 归 [empty]）
+      let cmd = CURL + " -s -L --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + method + " '" + url + "'"
       cmd += " -H 'User-Agent: " + UA + "'"
       cmd += " -H 'Referer: https://www.xueqiu.com/'"
       cmd += " -H 'Accept: application/json'"
