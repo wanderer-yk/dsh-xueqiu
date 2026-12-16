@@ -4,7 +4,7 @@
 // dynamic/host.js（函数体形态）与 src/index.js（单文件 ESM）——勿手改生成物。
 // 模块约束：import 仅限 './x.js' 单行具名；跨模块顶层不得重名（拼接后共享作用域）。
 
-import { enc, toQuery, nz, sanitize } from './util.js'
+import { enc, toQuery, nz, sanitize, sanitizeCookie, isWafHtml, parseCookiePairs, clampInt } from './util.js'
 import { makeCache } from './cache.js'
 import { makeScheduler } from './scheduler.js'
 import { classifyError } from './classify.js'
@@ -38,7 +38,6 @@ export default {
     // P2 传输分发（2026-12-11）：进程内 fetch 优先（连接复用，DSH 代理策略自动继承），
     // shell+curl 兜底。降级策略见 src/host/transport.js 头注释。
     const http = makeHttp({
-      timeoutFn: function (fn, ms) { ctx.timeout(fn, ms) },
       fetchImpl: (typeof fetch !== 'undefined') ? fetch : null,
       userAgent: UA
     })
@@ -158,23 +157,16 @@ export default {
       // 注意：此处用块内局部 seen/pairs，不碰下方 curl 链的同名变量（曾因引用
       // 后置 let 声明触发 TDZ，播种全挂——冷启动实测当场抓获）。
       if (http.canFetch()) {
-        let fbSeen = {}
-        let fbPairs = []
         for (let i = 0; i < seedUrls.length; i++) {
           const setCookies = await http.fetchSeed(seedUrls[i])
           if (!setCookies || !setCookies.length) continue
-          fbSeen = {}
-          fbPairs = []
-          for (let j = 0; j < setCookies.length; j++) {
-            const m = /^([^=;\s]+)=([^;]*)/.exec(String(setCookies[j]).trim())
-            if (m && !fbSeen[m[1]]) { fbSeen[m[1]] = true; fbPairs.push(m[1] + '=' + m[2]) }
-          }
-          if (fbSeen.xq_a_token) {
+          const fb = parseCookiePairs(setCookies, false)
+          if (fb.seen.xq_a_token) {
             state.seedFailedAt = 0
-            if (!fbSeen.u) fbPairs.push('u=' + String(Date.now()) + String(Math.floor(Math.random() * 1e6)))
-            state.cookie = fbPairs.join('; ')
+            if (!fb.seen.u) fb.pairs.push('u=' + String(Date.now()) + String(Math.floor(Math.random() * 1e6)))
+            state.cookie = fb.pairs.join('; ')
             persistAnonCookie(state.cookie)
-            dbgEvent('seed-ok', 'via-fetch cookies=' + fbPairs.length)
+            dbgEvent('seed-ok', 'via-fetch cookies=' + fb.pairs.length)
             return state.cookie
           }
         }
@@ -190,13 +182,9 @@ export default {
         let res = null
         try { res = await runShell(shell, spec) } catch (e) { res = null }
         if (!res || res.exitCode !== 0) continue
-        seen = {}
-        pairs = []
-        const lines = String(res.stdout.text || '').split('\n')
-        for (let j = 0; j < lines.length; j++) {
-          const m = /^set-cookie:\s*([^=;\s]+)=([^;]*)/i.exec(lines[j].trim())
-          if (m && !seen[m[1]]) { seen[m[1]] = true; pairs.push(m[1] + '=' + m[2]) }
-        }
+        const parsed = parseCookiePairs(String(res.stdout.text || '').split('\n'), true)
+        seen = parsed.seen
+        pairs = parsed.pairs
         if (seen.xq_a_token) break // 拿到核心 token，播种成功
       }
       // 播种成功的唯一判据是拿到 xq_a_token；全部失败则清空 cookie，
@@ -268,7 +256,7 @@ export default {
         // 登录态不进 argv（ps 可见）、不落临时文件（无删除原语）：经 stdin 以 -H @- 注入 header。
         // 剥除引号与换行——stdin 中换行即新 header 行，必须防 header 注入
         cmd += ' -H @-'
-        stdin = 'Cookie: ' + String(cookie).replace(/['"\r\n]/g, '') + '\n'
+        stdin = 'Cookie: ' + sanitizeCookie(cookie) + '\n'
       }
       if (opts.body) {
         cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, '%27') + "'"
@@ -299,7 +287,7 @@ export default {
         try { data = JSON.parse(text) } catch (e) {
           // 返回 HTML 而非 JSON = 阿里云 WAF 挑战页（多为 cookie 未播种/失效时被拦），
           // 重新播种 cookie 可恢复，标记为可重试而非致命 parse 错误
-          if (/(<!DOCTYPE|<html[\s>]|<script[\s>]|<!--)/i.test(text.slice(0, 512))) {
+          if (isWafHtml(text)) {
             return { kind: 'waf', message: '雪球返回 WAF 挑战页（cookie 种子不完整，自动重试）', retryable: true }
           }
           return { kind: 'parse', message: '响应解析失败: ' + text.slice(0, 120), retryable: false }
@@ -437,7 +425,7 @@ export default {
       // 会拿到空数组还以为没数据——未知周期兜底为 day
       const PERIODS = { '1m': 1, '5m': 1, '15m': 1, '30m': 1, '60m': 1, 'day': 1, 'week': 1, 'month': 1 }
       const period = PERIODS[String(args.period)] ? String(args.period) : 'day'
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 120, 5), 500)
+      const count = clampInt(args.count, 120, 5, 500)
       // 代码白名单：symbol 直接进 URL/shell 命令，剥除非白名单字符（含单引号）——
       // 与 actQuote 的"整串过滤"不同，这里对单值输入做逐字符纠错（批量/单值输入容错，注入防御由 curl 层兜底）
       const symbol = (String(args.symbol || '').match(/[A-Za-z0-9_.]/g) || []).join('').slice(0, 16)
@@ -450,9 +438,9 @@ export default {
         symbol: symbol, period: period, type: 'before', begin: begin,
         count: -count, indicator: 'kline,pe,pb,ps,pcf,market_capital'
       }, { ttl: (args.begin > 0) ? 0 : (period === 'day' ? 300000 : 30000) })   // 前插 begin 几乎不重复：零复用价值，不占缓存
-      // 周期回填：mapKline 只管行归一（成功/失败均为 period:null），这里补上白名单化后的
+      // 周期回填：mapKline 只管行归一（只返回 { rows }），这里补上白名单化后的
       // 真实周期——客户端工具卡片用它显示周期丸（v1.27 前恒 null，非日K卡片恒显"日K"）
-      return Object.assign(mapKline(data), { period: period })
+      return { period: period, rows: mapKline(data).rows }
     }
 
     async function actMinute(args) {
@@ -471,7 +459,7 @@ export default {
     async function actHot(args) {
       const market = String(args.market || 'cn')
       const typeMap = { global: 10, us: 11, cn: 12, hk: 13 }
-      const size = Math.min(Math.max(parseInt(args.size, 10) || 10, 1), 30)
+      const size = clampInt(args.size, 10, 1, 30)
       const data = await getJSON('/v5/stock/hot_stock/list.json', { type: typeMap[market] || 12, size: size }, { ttl: 300000 })
       const items = (data && data.data && data.data.items) || []
       return {
@@ -501,7 +489,7 @@ export default {
     }
 
     async function actNews(args) {
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 20, 1), 50)
+      const count = clampInt(args.count, 20, 1, 50)
       // max_id 翻页游标：-1 取最新一页；传上一页最旧一条 id 继续往回翻
       const maxId = parseInt(args.max_id, 10)
       const cursor = isFinite(maxId) && maxId > 0 ? maxId : -1
@@ -516,7 +504,7 @@ export default {
 
     async function actKOL(args) {
       const symbol = String(args.symbol || '')
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 8, 1), 20)
+      const count = clampInt(args.count, 8, 1, 20)
       const data = await getJSON('/recommend/user/stock_hot_user.json', { symbol: symbol, start: 0, count: count }, { base: SITE, ttl: 3600000 })
       return { list: mapKOL(data) }
     }
@@ -795,15 +783,8 @@ export default {
       return { pid: pid, symbols: symbols }
     }
 
-    async function ensureCloudPid() {
-      if (cloudPid) return cloudPid
-      try { await fetchCloudWatchlist() } catch (e) { /* 未登录或接口变动 */ }
-      return cloudPid
-    }
-
-    // 云端加/删自选（尽力而为：端点为网页端行为，失败静默回退本地）
-    // 云端加/删自选（真实端点：portfolio/stock/add.json / cancel.json，POST form）
-    // 写失败静默（下次云端为准同步会纠正本地），成功则双端一致
+    // 云端加/删自选（真实端点：portfolio/stock/add.json / cancel.json，POST form）：
+    // 尽力而为——写失败静默（下次云端为准同步会纠正本地），端点为网页端行为，失败不阻断本地
     async function cloudWatchAdd(symbol) {
       if (!login) return
       await curl(BASE + '/v5/stock/portfolio/stock/add.json', { method: 'POST', body: 'symbols=' + enc(symbol) + '&category=1' })
@@ -1135,7 +1116,7 @@ export default {
           const r = await actKline({
             symbol: String(args.symbol || ''),
             period: String(args.period || 'day'),
-            count: Math.min(Math.max(parseInt(args.count, 10) || 60, 5), 250)
+            count: clampInt(args.count, 60, 5, 250)
           })
           const rows = (r.rows || []).map(function (k) {
             return { time: xqIso(k.timestamp), open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, percent: k.percent }
@@ -1208,7 +1189,7 @@ export default {
         async execute(args) {
           const r = await actHot({
             market: String(args.market || 'cn'),
-            size: Math.min(Math.max(parseInt(args.size, 10) || 10, 1), 30)
+            size: clampInt(args.size, 10, 1, 30)
           })
           const rows = (r.list || []).map(function (h) {
             return { symbol: h.symbol, name: h.name, current: h.current, percent: h.percent, rank_change: h.rank_change }
@@ -1232,7 +1213,7 @@ export default {
         timeoutMs: 30000,
         async execute(args) {
           // 上游固定每页 ~10 条且忽略 count 参数：请求多于 10 条时用 max_id 自动翻页补足
-          const want = Math.min(Math.max(parseInt(args.count, 10) || 15, 1), 30)
+          const want = clampInt(args.count, 15, 1, 30)
           const rows = []
           let cursor = args.max_id
           try {
@@ -1274,7 +1255,7 @@ export default {
         async execute(args) {
           const r = await actKOL({
             symbol: String(args.symbol || ''),
-            count: Math.min(Math.max(parseInt(args.count, 10) || 8, 1), 10)
+            count: clampInt(args.count, 8, 1, 10)
           })
           const rows = (r.list || []).map(function (u) {
             return { screen_name: u.screen_name, followers_count: u.followers_count, verified: !!u.verified, description: String(u.description || '').slice(0, 80) }

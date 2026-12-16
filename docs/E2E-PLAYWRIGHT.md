@@ -57,7 +57,8 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
 2. ~~CI 换血~~（2026-12-14 完成：删旧 `browser-e2e` job、agent-browser 依赖与两个旧脚本；
    用户拍板提前于 20-30 轮样本计划，回滚 = revert）——继续积累新 lane 稳定性样本
 3. ~~data-testid 锚点~~（2026-12-15 完成：plugin.js 六处埋点，sel 表已切换）
-4. 本地清理：家目录 `@playwright/test` 摘除；`chromium-1223` 两份缓存（531M）待
-   agent-browser 退役后删除
+4. ~~本地清理：家目录 `@playwright/test` 摘除；`chromium-1223` 两份缓存（531M）~~
+   （2026-12-16 完成：agent-browser 已于 2026-12-14 退役，SMOKE_BROWSER 分支已从
+   scripts/static-smoke.sh 删除，浏览器覆盖由本 lane 承担）
 5. 远期：受控假 provider 插件（keyless 确定性）、dsh 版本矩阵 + compat lane
    （参照 dsh-sidenote）

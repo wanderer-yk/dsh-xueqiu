@@ -14,7 +14,6 @@ const CSS_TEXT = '\n' +
       '.xq-tv-code{color:var(--dsw-alias-label-tertiary);font-size:11px;}\n' +
       '.xq-tv-price{font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-tv-pct{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;}\n' +
-      '.xq-tv-shell svg{max-width:100%;height:auto;display:block;}\n' +
       '.xq-tv-rank{width:22px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);font-size:12px;}\n' +
       '.xq-tv-rankup{color:var(--dsw-alias-state-error-primary);font-size:11px;flex:none;font-variant-numeric:tabular-nums;}\n' +
       '.xq-tv-rankdn{color:var(--dsw-alias-state-success-primary);font-size:11px;flex:none;font-variant-numeric:tabular-nums;}\n' +
@@ -139,16 +138,12 @@ const CSS_TEXT = '\n' +
       '.xq-periods button,.xq-modes button{font-size:11.5px;border:none;background:none;color:var(--dsw-alias-label-secondary);padding:3px 9px;border-radius:6px;cursor:pointer;transition:color .12s,background .12s;}\n' +
       '.xq-periods button:hover,.xq-modes button:hover{color:var(--dsw-alias-label-primary);}\n' +
       '.xq-periods button.xq-on,.xq-modes button.xq-on{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent);color:var(--dsw-alias-brand-primary);font-weight:700;}\n' +
-      '.xq-chart{width:100%;height:auto;display:block;}\n' +
-      '.xq-chart-pan{cursor:crosshair;touch-action:none;}\n' +
-      '.xq-chart-pan:active{cursor:grabbing;}\n' +
       '.xq-chart-wrap{position:relative;}\n' +
       '.xq-tip{position:absolute;top:4px;z-index:5;pointer-events:none;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:4px 8px;font-size:10.5px;line-height:1.6;color:var(--dsw-alias-label-primary);box-shadow:0 4px 14px rgba(0,0,0,.28);white-space:nowrap;}\n' +
       '.xq-tip-d{font-weight:700;}\n' +
       '.xq-tip-r{display:flex;gap:8px;}\n' +
       '.xq-tip-k{color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-chart-labels{display:flex;justify-content:space-between;font-size:10.5px;color:var(--dsw-alias-label-tertiary);margin-top:3px;}\n' +
-      '.xq-ma-legend{display:flex;gap:10px;font-size:10.5px;color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-klc{height:300px;width:100%;min-width:0;cursor:grab;}\n' +
       '.xq-klc.xq-dragging{cursor:grabbing;}\n' +
       '.xq-klc-min{height:230px;}\n' +
@@ -397,6 +392,31 @@ function mergeNewsPage(current, incoming, cap) {
   return { list: cur.concat(fresh).slice(-(cap || 500)), hasMore: true }
 }
 
+// ---------- 指数/自选拆分 + 周期标签（2026-12-16 从 plugin.js 下沉，两处消费面共用） ----------
+
+// A股核心指数符号表：共享行情流的"指数"侧（面板指数卡/徽章指数区/符号表去重共用）
+const INDEX_SYMBOLS = ['SH000001', 'SZ399001', 'SZ399006', 'SH000688']
+const INDEX_SET = {}
+for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
+
+// 拆分共享行情流：指数行按流序入 idxRows；其余进 bySym（symbol→行），供按用户自选
+// 顺序还原（共享流符号表是排序后的）。原 plugin.js useWatchlistData/MiniBadge 双份内联。
+function splitQuotes(list) {
+  const idxRows = []
+  const bySym = {}
+  const rows = Array.isArray(list) ? list : []
+  for (let i = 0; i < rows.length; i++) {
+    const q = rows[i]
+    if (INDEX_SET[q.symbol]) idxRows.push(q)
+    else bySym[q.symbol] = q
+  }
+  return { idxRows: idxRows, bySym: bySym }
+}
+
+// K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
+// 原本走 lb[p]||p fallback，统一后行为等价——'1m' 不在其 ps 列表中永不命中）
+const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }
+
 // qa 兼容的共享行情轮询层工厂（原 makeIndexPoll：面板/徽章/指数条三组件合一）。
 // P3（2026-12-11）扩展：
 //   - 动态符号表：deps.getSymbols() 每次拉取时求值（指数 ∪ 自选，随面板开合增减）；
@@ -592,6 +612,15 @@ function klcPalette() {
   }
 }
 
+// 分钟涨跌面积色：分时按最新价相对昨收定涨跌，面积线色 + 10% 透明底
+// （挂载/盘中热更新两处 setStyles 与 klcStyles 分钟分支共用的单一出处）
+function minuteArea(pal, up) {
+  return {
+    lineColor: up ? pal.up : pal.down,
+    backgroundColor: up ? 'rgba(239,68,68,0.10)' : 'rgba(34,197,94,0.10)'
+  }
+}
+
 function klcStyles(kind, pal) {
   const s = {
     grid: { horizontal: { color: pal.grid }, vertical: { show: false } },
@@ -640,7 +669,8 @@ function klcStyles(kind, pal) {
   if (kind === 'minute') {
     // 分时：面积图 + 昨收虚线 + 均价线（xq-minute 指标），涨跌色由调用方按收盘定
     s.candle.type = 'area'
-    s.candle.area = { lineSize: 1.4, lineColor: pal.up, backgroundColor: 'rgba(239,68,68,0.10)', value: 'close', smooth: false }
+    const ma = minuteArea(pal, true)
+    s.candle.area = { lineSize: 1.4, lineColor: ma.lineColor, backgroundColor: ma.backgroundColor, value: 'close', smooth: false }
     s.candle.priceMark = { high: { color: pal.text }, low: { color: pal.text }, last: { upColor: pal.up, downColor: pal.down, noChangeColor: pal.text, text: { color: pal.text } } }
     // 分时悬停信息已由自定义 .xq-tip（价/均价/涨跌）承担；面积图开=高=低=收同值，
     // canvas OHLC 图例纯冗余且与 .xq-tip 双份叠加 → 蜡烛与指标图例整体关闭
@@ -679,9 +709,6 @@ return {
     // 符号表动态求值：指数 ∪ 自选（面板打开=全部自选，关闭=前 12 只——徽章速览只需 12）。
     // 开市 20s 节拍；休市由 poll 层节流到 60s；页面隐藏暂停、回前台 5s 节流刷新、
     // in-flight 去重、卸载退订（末位退订停表）。ui 在下方定义，getSymbols 惰性求值时已就绪。
-    const INDEX_SYMBOLS = ['SH000001', 'SZ399001', 'SZ399006', 'SH000688']
-    const INDEX_SET = {}
-    for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
     const watchlistRef = { symbols: [] }   // 共享流与 add/remove 共读的自选表（开合面状态走 ui store）
     // P3：自选表水合 + 低频对账。watchlist.get 是本地 RPC（host 云端自动同步另有
     // 10 分钟节流）。水合失败重试（apply 早期 RPC 可能早于 /xq-rpc 就绪）；符号表
@@ -718,13 +745,17 @@ return {
       interval: function (fn, ms) { return ctx.interval(fn, ms) },
       hidden: pageHidden,
       now: function () { return Date.now() },
-      listenVis: function (fn) {
-        try {
-          document.addEventListener('visibilitychange', fn)
-          return function () { try { document.removeEventListener('visibilitychange', fn) } catch (e) { /* ignore */ } }
-        } catch (e) { return function () { /* 无 document 环境 */ } }
-      },
+      listenVis: function (fn) { return onVisChange(fn) },
     })
+
+    // visibilitychange 监听样板收口（共享流/详情活性/面板轮询三处共用）：try 包裹 add，
+    // 返回 cleanup 函数。poll 层的 listenVis 注入点保留（依赖注入接口不变）。
+    function onVisChange(fn) {
+      try {
+        document.addEventListener('visibilitychange', fn)
+        return function () { try { document.removeEventListener('visibilitychange', fn) } catch (e) { /* ignore */ } }
+      } catch (e) { return function () { /* 无 document 环境 */ } }
+    }
 
     // A股开市 ref：接共享指数层的真实 market status（节假日感知——纯时区推算会在法定假日空转一整天）。
     // 多处订阅（详情活性/K线滚动）零额外上游请求（共享层去重）。
@@ -1112,40 +1143,40 @@ return {
       React.useEffect(function () {
         call('login.status', {}).then(function (d) { setLoginSt(d || { loggedIn: false }) }).catch(function () { setLoginSt({ loggedIn: false }) })
       }, [])
+      // 登录三动作共用样板：置 busy → call → 成功走 okText(d)（可内联状态副作用）、失败写消息 → 收 busy
+      function runLoginAction(makeCall, okText) {
+        setLoginBusy(true)
+        makeCall().then(function (d) {
+          setLoginMsg({ ok: true, text: okText(d) })
+        }).catch(function (e) {
+          setLoginMsg({ ok: false, text: String((e && e.message) || e) })
+        }).then(function () { setLoginBusy(false) })
+      }
       function doLogin() {
         const c = cookieInput.trim()
         if (!c) { setLoginMsg({ ok: false, text: '请先粘贴 Cookie' }); return }
-        setLoginBusy(true)
         setLoginMsg(null)
-        call('login.save', { cookie: c }).then(function (d) {
+        runLoginAction(function () { return call('login.save', { cookie: c }) }, function (d) {
           setLoginSt({ loggedIn: true, screenName: (d && d.screenName) || '', uid: d ? d.uid : null })
-          // persistWarning：登录写盘失败（会话内有效，重启后需重新粘贴）——host 侧事件留痕，UI 显式告知
-          setLoginMsg({ ok: true, text: '登录成功' + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') + (d && d.persistWarning ? '（注意：登录状态写盘失败，重启后需重新登录）' : '') })
           setCookieInput('')
           setLoginOpen(false)
           onSynced()
-        }).catch(function (e) {
-          setLoginMsg({ ok: false, text: String((e && e.message) || e) })
-        }).then(function () { setLoginBusy(false) })
+          // persistWarning：登录写盘失败（会话内有效，重启后需重新粘贴）——host 侧事件留痕，UI 显式告知
+          return '登录成功' + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') + (d && d.persistWarning ? '（注意：登录状态写盘失败，重启后需重新登录）' : '')
+        })
       }
       function doLogout() {
-        setLoginBusy(true)
-        call('login.logout', {}).then(function () {
+        runLoginAction(function () { return call('login.logout', {}) }, function () {
           setLoginSt({ loggedIn: false })
-          setLoginMsg({ ok: true, text: '已退出登录（本地自选股保留）' })
-        }).catch(function (e) {
-          setLoginMsg({ ok: false, text: String((e && e.message) || e) })
-        }).then(function () { setLoginBusy(false) })
+          return '已退出登录（本地自选股保留）'
+        })
       }
       function doPull() {
-        setLoginBusy(true)
         setLoginMsg(null)
-        call('watchlist.pull', {}).then(function (d) {
-          setLoginMsg({ ok: true, text: '已同步云端自选 ' + (((d && d.symbols) || []).length) + ' 只' })
+        runLoginAction(function () { return call('watchlist.pull', {}) }, function (d) {
           onSynced()
-        }).catch(function (e) {
-          setLoginMsg({ ok: false, text: String((e && e.message) || e) })
-        }).then(function () { setLoginBusy(false) })
+          return '已同步云端自选 ' + (((d && d.symbols) || []).length) + ' 只'
+        })
       }
       return {
         login: login, loginOpen: loginOpen, setLoginOpen: setLoginOpen,
@@ -1159,7 +1190,6 @@ return {
     // 无自有轮询、无慢响应覆盖竞态（共享层 in-flight 去重 + 恒最新缓存）。
     function useWatchlistData(opts) {
       const setErr = opts.setErr
-      const [watchlist, setWatchlist] = React.useState([])   // 只写状态：渲染层消费 quotes，此值仅供 add/remove 回写对齐
       const [quotes, setQuotes] = React.useState([])
       // 价格闪烁：记录上一价与变化方向（symbol -> 1|-1），行渲染时挂一次性动画类
       const prevPrices = React.useRef({})
@@ -1170,21 +1200,15 @@ return {
       // 而共享流符号表是排序后的，必须还原用户自选顺序）；无效/退市代码补占位行。
       React.useEffect(function () {
         return subscribeQuotes(function (list, status) {
-          const idxRows = []
-          const bySym = {}
-          for (let i = 0; i < list.length; i++) {
-            const q = list[i]
-            if (INDEX_SET[q.symbol]) idxRows.push(q)
-            else bySym[q.symbol] = q
-          }
-          setIndices(idxRows)
+          const split = splitQuotes(list)
+          setIndices(split.idxRows)
           setMarketOpen(status === 5 || status === 6)
           const wl = watchlistRef.symbols
           const rows = []
           const dirs = {}
           for (let i = 0; i < wl.length; i++) {
             const s = wl[i]
-            const q = bySym[s] || { symbol: s }   // 批量行情整只丢弃无效/退市代码：补占位行（现价/涨跌 '--'，仍可删除/查详情）
+            const q = split.bySym[s] || { symbol: s }   // 批量行情整只丢弃无效/退市代码：补占位行（现价/涨跌 '--'，仍可删除/查详情）
             rows.push(q)
             if (q.current === null || q.current === undefined) continue
             const prev = prevPrices.current[s]
@@ -1212,7 +1236,6 @@ return {
         return call('watchlist.get', {}).then(function (wl0) {
           const wl = (wl0 && wl0.symbols) || []
           watchlistRef.symbols = wl
-          setWatchlist(wl)
           setErr('')
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
@@ -1223,7 +1246,6 @@ return {
       function addWatch(symbol) {
         call('watchlist.add', { symbol: symbol }).then(function (data) {
           watchlistRef.symbols = (data && data.symbols) || watchlistRef.symbols
-          setWatchlist(watchlistRef.symbols)
           triggerQuotes()
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
@@ -1231,7 +1253,6 @@ return {
         call('watchlist.remove', { symbol: symbol }).then(function (data) {
           // 直接更新共享流符号表并触发拉取：旧实现靠下一轮轮询 ≤20s/60s 自愈幽灵行，现在立即收敛
           watchlistRef.symbols = (data && data.symbols) || watchlistRef.symbols
-          setWatchlist(watchlistRef.symbols)
           setQuotes(function (qs) { return qs.filter(function (q) { return q.symbol !== symbol }) })
           triggerQuotes()
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
@@ -1436,11 +1457,11 @@ return {
         function onVis() {
           if (!pageHidden() && Date.now() - last > 5000) tick()
         }
-        try { document.addEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
+        const offVis = onVisChange(onVis)
         return function () {
           alive = false
           if (stop) stop()
-          try { document.removeEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
+          offVis()
         }
       }, [view])
 
@@ -1460,6 +1481,16 @@ return {
     }
 
     // ---------- 面板子组件：纯展示/交互，数据与动作全部经 props 传入 ----------
+
+    // 统计格子（DetailView 财务/行情两组共用）：pairs = [[label, value], ...]
+    function statGrid(key, pairs) {
+      return el('div', { key: key, className: 'xq-stats' }, pairs.map(function (s, i) {
+        return el('div', { key: i, className: 'xq-stat' }, [
+          el('div', { key: 'k', className: 'xq-stat-k' }, s[0]),
+          el('div', { key: 'v', className: 'xq-stat-v' }, s[1])
+        ])
+      }))
+    }
 
     function LoginBox(props) {
       const login = props.login
@@ -1522,6 +1553,14 @@ return {
         })
       }
       function arrow(k) { return sortK === k ? (sortAsc ? ' ▲' : ' ▼') : '' }
+      // 排序表头工厂：a11y 键盘/焦点属性与点击同语义（Enter/空格触发），两列共用
+      function sortHead(key, k, label) {
+        return el('span', {
+          key: key, className: 'xq-sort-h' + (sortK === k ? ' xq-sort-on' : ''), role: 'button', tabIndex: 0,
+          onClick: function () { props.onSort(k) },
+          onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSort(k) } }
+        }, label + arrow(k))
+      }
       const idxKids = indices.map(function (q) {
         return el('div', {
           key: q.symbol, className: 'xq-idx-card', title: '查看 ' + (q.name || q.symbol) + ' 详情',
@@ -1554,8 +1593,8 @@ return {
         el('div', { key: 'wl', className: 'xq-grid' }, [
           el('div', { key: 'h', className: 'xq-grid-hd' }, [
             el('span', { key: 'c0' }, '名称'),
-            el('span', { key: 'c1', className: 'xq-sort-h' + (sortK === 'current' ? ' xq-sort-on' : ''), role: 'button', tabIndex: 0, onClick: function () { props.onSort('current') }, onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSort('current') } } }, '现价' + arrow('current')),
-            el('span', { key: 'c2', className: 'xq-sort-h' + (sortK === 'percent' ? ' xq-sort-on' : ''), role: 'button', tabIndex: 0, onClick: function () { props.onSort('percent') }, onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSort('percent') } } }, '涨跌幅' + arrow('percent')),
+            sortHead('c1', 'current', '现价'),
+            sortHead('c2', 'percent', '涨跌幅'),
             el('span', { key: 'c3' }, '成交量'),
             el('span', { key: 'c4' }, '操作')
           ]),
@@ -1628,12 +1667,7 @@ return {
             ])
           ])
         ]),
-        el('div', { key: 'st', className: 'xq-stats' }, stats.map(function (s, i) {
-          return el('div', { key: i, className: 'xq-stat' }, [
-            el('div', { key: 'k', className: 'xq-stat-k' }, s[0]),
-            el('div', { key: 'v', className: 'xq-stat-v' }, s[1])
-          ])
-        })),
+        statGrid('st', stats),
         el('div', { key: 'kl', className: 'xq-card' }, [
           el('div', { key: 't', className: 'xq-card-t' }, [
             el('span', { key: 't' }, '走势'),
@@ -1644,12 +1678,11 @@ return {
             el('span', { key: 'sp', className: 'xq-spacer' }),
             chartMode === 'kline' ? el('span', { key: 'pd', className: 'xq-periods' }, (function () {
               const ps = ['5m', '15m', '30m', '60m', 'day', 'week', 'month']
-              const lb = { '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }
               return ps.map(function (p) {
                 return el('button', {
                   key: p, className: klinePeriod === p ? 'xq-on' : '',
                   onClick: function () { props.onKlinePeriod(p) }
-                }, lb[p] || p)
+                }, PERIOD_LABELS[p] || p)
               })
             })()) : null
           ]),
@@ -1659,12 +1692,7 @@ return {
         ]),
         firstFin ? el('div', { key: 'fin', className: 'xq-card' }, [
           el('div', { key: 't', className: 'xq-card-t' }, '财务指标 · ' + (firstFin.report_name || '')),
-          el('div', { key: 'g', className: 'xq-stats' }, finStats.map(function (s, i) {
-            return el('div', { key: i, className: 'xq-stat' }, [
-              el('div', { key: 'k', className: 'xq-stat-k' }, s[0]),
-              el('div', { key: 'v', className: 'xq-stat-v' }, s[1])
-            ])
-          }))
+          statGrid('g', finStats)
         ]) : null,
         kolKids.length ? el('div', { key: 'kol', className: 'xq-card' }, [
           el('div', { key: 't', className: 'xq-card-t' }, '热议用户'),
@@ -1833,13 +1861,12 @@ return {
         // （审查 F3——旧实现面板打开时 watchlist.get 达 3-6 次/分，纯冗余）
         const stopA = ctx.interval(function () { if (!pageHidden()) triggerQuotes() }, marketMs)
         const stopB = ctx.interval(function () { if (!pageHidden()) refreshContent() }, contentMs)
-        function onVis() {
+        const offVis = onVisChange(function () {
           if (!pageHidden()) { refreshMarket(); refreshContent() }
-        }
-        try { document.addEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
+        })
         return function () {
           if (stopA) stopA(); if (stopB) stopB()
-          try { document.removeEventListener('visibilitychange', onVis) } catch (e) { /* ignore */ }
+          offVis()
         }
       }, [marketOpen])
 
@@ -2213,7 +2240,6 @@ return {
       }
 
       // 默认区域模式：自选静态平铺（badgeW 未设置时用默认宽 320px；双击手柄回到 320 而非单行）
-      const wide = true
       const effW = (ui.badgeW !== null && ui.badgeW !== undefined) ? ui.badgeW : 320
       // 区域模式：前 12 只全部平铺（换行）；单行模式：轮动页（页码指示）
       function wItem(q) {
@@ -2233,14 +2259,11 @@ return {
       const bodyEls = top.length
         ? el('div', { key: 'wg', className: 'xq-wgrid' }, top.map(wItem))
         : null
-      let style = ui.badgePos
+      const style = ui.badgePos
         ? { left: ui.badgePos.x, top: ui.badgePos.y, right: 'auto', bottom: 'auto' }
-        : null
-      if (wide) {
-        if (!style) { style = {} }
-        style.maxWidth = effW + 'px'
-        style.width = effW + 'px'
-      }
+        : {}
+      style.maxWidth = effW + 'px'
+      style.width = effW + 'px'
 
       const badgeEl = el('div', {
         ref: badgeRef,
@@ -2291,16 +2314,29 @@ return {
       return el('div', { className: 'xq-ticker', onClick: function () { ui.set({ open: true }) } }, kids)
     }
 
+    // 工具卡片共用（四卡同构接缝）：useToolResult 解析 block（useMemo 缓存，流式更新重渲染
+    // 不重复 JSON.parse），r 为空时给统一占位；tvHead 构造头部行（标题 + pills）。
+    // 各卡自身的 error/空列表文案有差异，仍留在卡片内。
+    function useToolResult(block) {
+      const r = React.useMemo(function () { return xqParseResult(block) }, [block])
+      const placeholder = r ? null : el('div', { className: 'xq-tv-shell' }, block && block.kind ? '结果不可读' : '查询中…')
+      return { r: r, placeholder: placeholder }
+    }
+    function tvHead(title, pills) {
+      return el('div', { key: 'h', className: 'xq-tv-head' }, [
+        el('span', { key: 't', className: 'xq-tv-title' }, title)
+      ].concat(pills))
+    }
+
     function QuoteCard(props) {
       const block = props.block
-      // useMemo：父级流式更新触发重渲染时跳过重复 JSON.parse（block 引用未变即命中缓存）
-      const r = React.useMemo(function () { return xqParseResult(block) }, [block])
-      if (!r) return el('div', { className: 'xq-tv-shell' }, block && block.kind ? '结果不可读' : '查询中…')
+      const tr = useToolResult(block)
+      if (tr.placeholder) return tr.placeholder
+      const r = tr.r
       const list = Array.isArray(r.list) ? r.list : []
       if (!list.length) return el('div', { className: 'xq-tv-shell' }, '无行情数据（检查代码，或先用 xueqiu_search 查代码）')
       return el('div', { className: 'xq-tv-shell' }, [
-        el('div', { key: 'h', className: 'xq-tv-head' }, [
-          el('span', { key: 't', className: 'xq-tv-title' }, '雪球行情'),
+        tvHead('雪球行情', [
           el('span', { key: 'n', className: 'xq-tv-pill' }, list.length + ' 只'),
           r.status ? el('span', { key: 's', className: 'xq-tv-pill' }, r.status) : null
         ]),
@@ -2321,20 +2357,18 @@ return {
 
     function KlineCard(props) {
       const block = props.block
-      // useMemo：父级流式更新触发重渲染时跳过重复 JSON.parse（block 引用未变即命中缓存）
-      const r = React.useMemo(function () { return xqParseResult(block) }, [block])
-      if (!r) return el('div', { className: 'xq-tv-shell' }, block && block.kind ? '结果不可读' : '查询中…')
+      const tr = useToolResult(block)
+      if (tr.placeholder) return tr.placeholder
+      const r = tr.r
       if (r.error) return el('div', { className: 'xq-tv-shell' }, String(r.error))
       const rows = Array.isArray(r.rows) ? r.rows : []
       if (!rows.length) return el('div', { className: 'xq-tv-shell' }, '无K线数据')
       const first = rows[0], last = rows[rows.length - 1]
       const chgPct = Number(first.close) ? (Number(last.close) - Number(first.close)) / Number(first.close) * 100 : 0
-      const lb = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }
       // 复用面板蜡烛图（rows 字段兼容：卡片 rows 已含 open/high/low/close/volume）
       return el('div', { className: 'xq-tv-shell' }, [
-        el('div', { key: 'h', className: 'xq-tv-head' }, [
-          el('span', { key: 't', className: 'xq-tv-title' }, String(r.symbol || '')),
-          el('span', { key: 'p', className: 'xq-tv-pill' }, lb[r.period] || r.period || '日K'),
+        tvHead(String(r.symbol || ''), [
+          el('span', { key: 'p', className: 'xq-tv-pill' }, PERIOD_LABELS[r.period] || r.period || '日K'),
           el('span', { key: 'n', className: 'xq-tv-pill' }, rows.length + ' 根'),
           rows.length > 1 ? el('span', { key: 'd', className: 'xq-tv-pill' },
             String(first.time || '').slice(0, 10) + ' → ' + String(last.time || '').slice(0, 10)) : null,
@@ -2368,15 +2402,14 @@ return {
 
     function HotCard(props) {
       const block = props.block
-      // useMemo：父级流式更新触发重渲染时跳过重复 JSON.parse（block 引用未变即命中缓存）
-      const r = React.useMemo(function () { return xqParseResult(block) }, [block])
-      if (!r) return el('div', { className: 'xq-tv-shell' }, block && block.kind ? '结果不可读' : '查询中…')
+      const tr = useToolResult(block)
+      if (tr.placeholder) return tr.placeholder
+      const r = tr.r
       const list = Array.isArray(r.list) ? r.list : []
       if (!list.length) return el('div', { className: 'xq-tv-shell' }, '无热榜数据')
       const mk = { cn: 'A股', hk: '港股', us: '美股', global: '全球' }
       return el('div', { className: 'xq-tv-shell' }, [
-        el('div', { key: 'h', className: 'xq-tv-head' }, [
-          el('span', { key: 't', className: 'xq-tv-title' }, '雪球热榜'),
+        tvHead('雪球热榜', [
           el('span', { key: 'm', className: 'xq-tv-pill' }, mk[r.market] || r.market || 'A股'),
           el('span', { key: 'n', className: 'xq-tv-pill' }, list.length + ' 只')
         ]),
@@ -2401,14 +2434,13 @@ return {
 
     function NewsCard(props) {
       const block = props.block
-      // useMemo：父级流式更新触发重渲染时跳过重复 JSON.parse（block 引用未变即命中缓存）
-      const r = React.useMemo(function () { return xqParseResult(block) }, [block])
-      if (!r) return el('div', { className: 'xq-tv-shell' }, block && block.kind ? '结果不可读' : '查询中…')
+      const tr = useToolResult(block)
+      if (tr.placeholder) return tr.placeholder
+      const r = tr.r
       const items = Array.isArray(r.items) ? r.items : []
       if (!items.length) return el('div', { className: 'xq-tv-shell' }, '无快讯')
       return el('div', { className: 'xq-tv-shell' }, [
-        el('div', { key: 'h', className: 'xq-tv-head' }, [
-          el('span', { key: 't', className: 'xq-tv-title' }, '雪球快讯'),
+        tvHead('雪球快讯', [
           el('span', { key: 'n', className: 'xq-tv-pill' }, items.length + ' 条')
         ]),
         el('div', { key: 'b', className: 'xq-tv-news' }, items.map(function (n, i) {

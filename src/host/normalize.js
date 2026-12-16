@@ -21,7 +21,7 @@ export function pickQuote(q) {
 
 export function mapKline(data) {
   const d = data && data.data ? data.data : null
-  if (!d || !d.column || !d.item) return { period: null, rows: [] }
+  if (!d || !d.column || !d.item) return { rows: [] }
   const idx = {}
   for (let i = 0; i < d.column.length; i++) idx[d.column[i]] = i
   const rows = d.item.map(function (it) {
@@ -33,7 +33,7 @@ export function mapKline(data) {
       market_capital: it[idx.market_capital]
     }
   })
-  return { period: null, rows: rows }
+  return { rows: rows }
 }
 
 export function mapPosts(list) {

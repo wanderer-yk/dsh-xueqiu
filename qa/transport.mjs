@@ -88,22 +88,20 @@ function fakeFetch(script) {
   ok((await noApi.fetchSeed('https://xueqiu.com/hq')) === null, '无 getSetCookie API → null（调用方落 curl 播种链）')
 }
 
-// ---- 6. 超时（无 AbortSignal 环境：race 看门狗）----
+// ---- 6. 超时（AbortSignal.timeout 主路径；老 Node race 兜底分支已随 2026-12-16
+//      engines>=18 收紧删除，AbortSignal.timeout 恒存在，不再测藏起 AbortSignal 的场景）----
 {
-  const saved = globalThis.AbortSignal
-  const fakeSignal = undefined
-  // 模拟无 AbortSignal.timeout：临时藏掉
-  const desc = Object.getOwnPropertyDescriptor(globalThis, 'AbortSignal')
-  try { delete globalThis.AbortSignal } catch (e) { /* ignore */ }
-  const hang = async () => new Promise((resolve) => setTimeout(resolve, 10000))
+  // 真 fetch 会监听 signal 并 reject；假 fetch 照此模拟（挂死且响应 abort）
+  const hang = (url, init) => new Promise((resolve, reject) => {
+    if (init.signal) init.signal.addEventListener('abort', () => reject(init.signal.reason))
+    setTimeout(resolve, 10000)
+  })
   const http = makeHttp({ fetchImpl: hang, now })
   const t0 = Date.now()
   let msg = ''
   try { await http.request('https://x', { timeoutMs: 120 }) } catch (e) { msg = String(e.message) }
   const wall = Date.now() - t0
-  ok(/fetch 超时/.test(msg) && wall < 3000, 'race 看门狗在 timeoutMs 附近报错', msg + ' wall=' + wall + 'ms')
-  if (desc) Object.defineProperty(globalThis, 'AbortSignal', desc)
-  void fakeSignal
+  ok(/fetch 失败/.test(msg) && wall < 3000 && wall >= 100, 'AbortSignal.timeout 在 timeoutMs 附近中断请求', msg + ' wall=' + wall + 'ms')
 }
 
 const failed = results.filter((r) => !r).length

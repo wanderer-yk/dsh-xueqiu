@@ -15,20 +15,10 @@
 
 ## 发布流程
 
-0. **硬关卡：HEAD 的 CI 必须 success**（`gh run list --limit 1`），红灯禁止发版。
-1. 定版本：无 feat → patch；含 feat → minor。changelog 只维护 `CHANGELOG.md`
-   （2026-12-15 起从双语 README 拆出，README 只留指针）。
-2. 提交改动 → `npm version x.y.z --no-git-tag-version` → commit `chore: release vX.Y.Z`
-   → push main。
-3. `git tag -a vX.Y.Z -m "vX.Y.Z — 一句话主题" && git push origin vX.Y.Z`，等 CI 绿。
-4. GitHub Release：`gh release create vX.Y.Z --title "…" --notes-file notes.md --verify-tag`
-   （notes 写临时文件，勿内联）。
-5. **npm 发布由用户手动执行**（需 2FA，代理无法代办；默认 `~/.npmrc` 指向 npmmirror，
-   必须显式指定官方 registry）：
-   ```bash
-   npm publish --registry=https://registry.npmjs.org/
-   ```
-6. 核对（等 1–2 分钟）：`npm view dsh-xueqiu version --registry=https://registry.npmjs.org/`。
+权威出处见 `docs/RELEASE.md`（checklist + 发布时序 + changelog 规范）。两条硬约束：
+**HEAD 的 CI 必须 success**（`gh run list --limit 1`），红灯禁止发版；
+**npm 发布由用户手动执行**（需 2FA，代理无法代办；默认 `~/.npmrc` 指向 npmmirror，
+必须显式指定官方 registry）。
 
 ## 提交规范
 

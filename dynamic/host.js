@@ -35,6 +35,34 @@ function sanitize(v) {
   }
   return out;
 }
+function sanitizeCookie(v) {
+  return String(v).replace(/['"\r\n]/g, "");
+}
+function isWafHtml(text) {
+  return /(<!DOCTYPE|<html[\s>]|<script[\s>]|<!--)/i.test(String(text).slice(0, 512));
+}
+function parseCookiePairs(lines, isSetCookieHeader) {
+  const seen = {};
+  const pairs = [];
+  for (let i = 0; i < lines.length; i++) {
+    let s = String(lines[i]).trim();
+    if (isSetCookieHeader) {
+      const pre = /^set-cookie:\s*/i.exec(s);
+      if (!pre) continue;
+      s = s.slice(pre[0].length);
+    }
+    const m = /^([^=;\s]+)=([^;]*)/.exec(s);
+    if (m && !seen[m[1]]) {
+      seen[m[1]] = true;
+      pairs.push(m[1] + "=" + m[2]);
+    }
+  }
+  return { seen, pairs };
+}
+function clampInt(v, def, lo, hi) {
+  const n = parseInt(v, 10) || def;
+  return Math.min(Math.max(n, lo), hi);
+}
 
 // src/host/cache.js
 function makeCache(opts) {
@@ -213,7 +241,7 @@ function pickQuote(q) {
 }
 function mapKline(data) {
   const d = data && data.data ? data.data : null;
-  if (!d || !d.column || !d.item) return { period: null, rows: [] };
+  if (!d || !d.column || !d.item) return { rows: [] };
   const idx = {};
   for (let i = 0; i < d.column.length; i++) idx[d.column[i]] = i;
   const rows = d.item.map(function(it) {
@@ -233,7 +261,7 @@ function mapKline(data) {
       market_capital: it[idx.market_capital]
     };
   });
-  return { period: null, rows };
+  return { rows };
 }
 function mapPosts(list) {
   if (!Array.isArray(list)) return [];
@@ -369,12 +397,8 @@ function makeHttp(opts) {
   const now = opts.now || function() {
     return Date.now();
   };
-  const timeoutFn = opts.timeoutFn || function(fn, ms) {
-    return setTimeout(fn, ms);
-  };
   const fetchImpl = opts.fetchImpl || null;
   const UA = opts.userAgent || "";
-  const HTML_RE = /(<!DOCTYPE|<html[\s>]|<script[\s>]|<!--)/i;
   let degradeUntil = 0;
   let throwCount = 0;
   function forceMode() {
@@ -398,44 +422,19 @@ function makeHttp(opts) {
       "Referer": "https://www.xueqiu.com/",
       "Accept": "application/json"
     };
-    if (o.cookie) headers.Cookie = String(o.cookie).replace(/['"\r\n]/g, "");
+    if (o.cookie) headers.Cookie = sanitizeCookie(o.cookie);
     if (o.body) headers["Content-Type"] = "application/x-www-form-urlencoded";
     const timeoutMs = o.timeoutMs || 12e3;
     let text = "";
     try {
-      let res;
-      if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
-        res = await fetchImpl(url, { method, headers, body: o.body || void 0, signal: AbortSignal.timeout(timeoutMs) });
-      } else {
-        res = await new Promise(function(resolve, reject) {
-          const cancel = timeoutFn(function() {
-            reject(new Error("fetch 超时(" + timeoutMs + "ms)"));
-          }, timeoutMs);
-          fetchImpl(url, { method, headers, body: o.body || void 0 }).then(
-            function(r) {
-              try {
-                cancel();
-              } catch (e) {
-              }
-              resolve(r);
-            },
-            function(e) {
-              try {
-                cancel();
-              } catch (e2) {
-              }
-              reject(e);
-            }
-          );
-        });
-      }
+      const res = await fetchImpl(url, { method, headers, body: o.body || void 0, signal: AbortSignal.timeout(timeoutMs) });
       text = await res.text();
     } catch (e) {
       throwCount++;
       if (throwCount >= 3) degradeUntil = now() + 12e4;
       throw new Error("fetch 失败: " + String(e && e.message || e));
     }
-    if (HTML_RE.test(text.slice(0, 512))) {
+    if (isWafHtml(text)) {
       degradeUntil = now() + 3e5;
       throwCount = 0;
     } else {
@@ -494,9 +493,6 @@ return {
     const DEFAULT_WATCHLIST = ["SH600519", "SZ300750", "SZ002594", "SH601318", "00700", "AAPL"];
     const state = { cookie: "" };
     const http = makeHttp({
-      timeoutFn: function(fn, ms) {
-        ctx.timeout(fn, ms);
-      },
       fetchImpl: typeof fetch !== "undefined" ? fetch : null,
       userAgent: UA
     });
@@ -580,26 +576,16 @@ return {
         ];
         const SEED_HDRS = " -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' -H 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8' -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-User: ?1' -H 'Upgrade-Insecure-Requests: 1'";
         if (http.canFetch()) {
-          let fbSeen = {};
-          let fbPairs = [];
           for (let i = 0; i < seedUrls.length; i++) {
             const setCookies = await http.fetchSeed(seedUrls[i]);
             if (!setCookies || !setCookies.length) continue;
-            fbSeen = {};
-            fbPairs = [];
-            for (let j = 0; j < setCookies.length; j++) {
-              const m = /^([^=;\s]+)=([^;]*)/.exec(String(setCookies[j]).trim());
-              if (m && !fbSeen[m[1]]) {
-                fbSeen[m[1]] = true;
-                fbPairs.push(m[1] + "=" + m[2]);
-              }
-            }
-            if (fbSeen.xq_a_token) {
+            const fb = parseCookiePairs(setCookies, false);
+            if (fb.seen.xq_a_token) {
               state.seedFailedAt = 0;
-              if (!fbSeen.u) fbPairs.push("u=" + String(Date.now()) + String(Math.floor(Math.random() * 1e6)));
-              state.cookie = fbPairs.join("; ");
+              if (!fb.seen.u) fb.pairs.push("u=" + String(Date.now()) + String(Math.floor(Math.random() * 1e6)));
+              state.cookie = fb.pairs.join("; ");
               persistAnonCookie(state.cookie);
-              dbgEvent("seed-ok", "via-fetch cookies=" + fbPairs.length);
+              dbgEvent("seed-ok", "via-fetch cookies=" + fb.pairs.length);
               return state.cookie;
             }
           }
@@ -616,16 +602,9 @@ return {
             res = null;
           }
           if (!res || res.exitCode !== 0) continue;
-          seen = {};
-          pairs = [];
-          const lines = String(res.stdout.text || "").split("\n");
-          for (let j = 0; j < lines.length; j++) {
-            const m = /^set-cookie:\s*([^=;\s]+)=([^;]*)/i.exec(lines[j].trim());
-            if (m && !seen[m[1]]) {
-              seen[m[1]] = true;
-              pairs.push(m[1] + "=" + m[2]);
-            }
-          }
+          const parsed = parseCookiePairs(String(res.stdout.text || "").split("\n"), true);
+          seen = parsed.seen;
+          pairs = parsed.pairs;
           if (seen.xq_a_token) break;
         }
         if (!seen.xq_a_token) {
@@ -682,7 +661,7 @@ return {
       let stdin;
       if (cookie) {
         cmd += " -H @-";
-        stdin = "Cookie: " + String(cookie).replace(/['"\r\n]/g, "") + "\n";
+        stdin = "Cookie: " + sanitizeCookie(cookie) + "\n";
       }
       if (opts.body) {
         cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, "%27") + "'";
@@ -711,7 +690,7 @@ return {
         try {
           data = JSON.parse(text);
         } catch (e) {
-          if (/(<!DOCTYPE|<html[\s>]|<script[\s>]|<!--)/i.test(text.slice(0, 512))) {
+          if (isWafHtml(text)) {
             return { kind: "waf", message: "雪球返回 WAF 挑战页（cookie 种子不完整，自动重试）", retryable: true };
           }
           return { kind: "parse", message: "响应解析失败: " + text.slice(0, 120), retryable: false };
@@ -830,7 +809,7 @@ return {
     async function actKline(args) {
       const PERIODS = { "1m": 1, "5m": 1, "15m": 1, "30m": 1, "60m": 1, "day": 1, "week": 1, "month": 1 };
       const period = PERIODS[String(args.period)] ? String(args.period) : "day";
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 120, 5), 500);
+      const count = clampInt(args.count, 120, 5, 500);
       const symbol = (String(args.symbol || "").match(/[A-Za-z0-9_.]/g) || []).join("").slice(0, 16);
       if (!symbol) return { period: null, rows: [] };
       let begin = Math.floor(Date.now() / 6e4) * 6e4;
@@ -843,7 +822,7 @@ return {
         count: -count,
         indicator: "kline,pe,pb,ps,pcf,market_capital"
       }, { ttl: args.begin > 0 ? 0 : period === "day" ? 3e5 : 3e4 });
-      return Object.assign(mapKline(data), { period });
+      return { period, rows: mapKline(data).rows };
     }
     async function actMinute(args) {
       const symbol = String(args.symbol || "");
@@ -860,7 +839,7 @@ return {
     async function actHot(args) {
       const market = String(args.market || "cn");
       const typeMap = { global: 10, us: 11, cn: 12, hk: 13 };
-      const size = Math.min(Math.max(parseInt(args.size, 10) || 10, 1), 30);
+      const size = clampInt(args.size, 10, 1, 30);
       const data = await getJSON("/v5/stock/hot_stock/list.json", { type: typeMap[market] || 12, size }, { ttl: 3e5 });
       const items = data && data.data && data.data.items || [];
       return {
@@ -887,7 +866,7 @@ return {
       return { list: mapPosts(data && data.list) };
     }
     async function actNews(args) {
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 20, 1), 50);
+      const count = clampInt(args.count, 20, 1, 50);
       const maxId = parseInt(args.max_id, 10);
       const cursor = isFinite(maxId) && maxId > 0 ? maxId : -1;
       const data = await getJSON("/statuses/livenews/list.json", { since_id: -1, max_id: cursor, count }, { base: SITE, ttl: 12e4 });
@@ -900,7 +879,7 @@ return {
     }
     async function actKOL(args) {
       const symbol = String(args.symbol || "");
-      const count = Math.min(Math.max(parseInt(args.count, 10) || 8, 1), 20);
+      const count = clampInt(args.count, 8, 1, 20);
       const data = await getJSON("/recommend/user/stock_hot_user.json", { symbol, start: 0, count }, { base: SITE, ttl: 36e5 });
       return { list: mapKOL(data) };
     }
@@ -1163,14 +1142,6 @@ return {
         if (sym && symbols.indexOf(sym) === -1) symbols.push(sym);
       }
       return { pid, symbols };
-    }
-    async function ensureCloudPid() {
-      if (cloudPid) return cloudPid;
-      try {
-        await fetchCloudWatchlist();
-      } catch (e) {
-      }
-      return cloudPid;
     }
     async function cloudWatchAdd(symbol) {
       if (!login) return;
@@ -1507,7 +1478,7 @@ return {
           const r = await actKline({
             symbol: String(args.symbol || ""),
             period: String(args.period || "day"),
-            count: Math.min(Math.max(parseInt(args.count, 10) || 60, 5), 250)
+            count: clampInt(args.count, 60, 5, 250)
           });
           const rows = (r.rows || []).map(function(k) {
             return { time: xqIso(k.timestamp), open: k.open, high: k.high, low: k.low, close: k.close, volume: k.volume, percent: k.percent };
@@ -1600,7 +1571,7 @@ return {
         async execute(args) {
           const r = await actHot({
             market: String(args.market || "cn"),
-            size: Math.min(Math.max(parseInt(args.size, 10) || 10, 1), 30)
+            size: clampInt(args.size, 10, 1, 30)
           });
           const rows = (r.list || []).map(function(h) {
             return { symbol: h.symbol, name: h.name, current: h.current, percent: h.percent, rank_change: h.rank_change };
@@ -1623,7 +1594,7 @@ return {
         output: xqToolOutput(),
         timeoutMs: 3e4,
         async execute(args) {
-          const want = Math.min(Math.max(parseInt(args.count, 10) || 15, 1), 30);
+          const want = clampInt(args.count, 15, 1, 30);
           const rows = [];
           let cursor = args.max_id;
           try {
@@ -1664,7 +1635,7 @@ return {
         async execute(args) {
           const r = await actKOL({
             symbol: String(args.symbol || ""),
-            count: Math.min(Math.max(parseInt(args.count, 10) || 8, 1), 10)
+            count: clampInt(args.count, 8, 1, 10)
           });
           const rows = (r.list || []).map(function(u) {
             return { screen_name: u.screen_name, followers_count: u.followers_count, verified: !!u.verified, description: String(u.description || "").slice(0, 80) };

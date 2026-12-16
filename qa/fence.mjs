@@ -1,6 +1,7 @@
 // qa/fence.mjs — webServer 分支的同源栅栏单测（离线，不设 globalThis.harness）
 // 覆盖：Host 回环校验、Origin 同源校验、1MB body 上限、非法 JSON 容错。
 import { loadPlugin, makeCtx } from './mock-ctx.js'
+import { stockJson, makeFakeShell } from './fixtures.mjs'
 
 const results = []
 function record(name, pass, detail) {
@@ -8,16 +9,13 @@ function record(name, pass, detail) {
   console.log((pass ? '✅' : '❌') + ' ' + name + (!pass && detail ? '  >> ' + detail : ''))
 }
 
-const stockJson = (obj) => JSON.stringify(Object.assign({ error_code: 0, data: obj }))
-// 与 edge.mjs defaultRespond 同模式：按 URL 关键字返回脚本化 JSON
+// stockJson 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属（与 edge.mjs 同模式）
 function defaultRespond(cmd) {
   if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
   if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
   return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
 }
-function fakeShell(respond) {
-  return { resolve: (s) => s, run: async (spec) => respond(spec.command) }
-}
+const fakeShell = makeFakeShell
 
 // 不设 globalThis.harness → host.js 走 ctx.inject(['webServer']) 静态分支。
 // mock-ctx 的 inject 立即回调、effect 立即执行，所以 webServer 必须在 apply 前挂好。

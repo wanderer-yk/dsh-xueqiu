@@ -12,7 +12,6 @@ export const CSS_TEXT = '\n' +
       '.xq-tv-code{color:var(--dsw-alias-label-tertiary);font-size:11px;}\n' +
       '.xq-tv-price{font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-tv-pct{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;}\n' +
-      '.xq-tv-shell svg{max-width:100%;height:auto;display:block;}\n' +
       '.xq-tv-rank{width:22px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);font-size:12px;}\n' +
       '.xq-tv-rankup{color:var(--dsw-alias-state-error-primary);font-size:11px;flex:none;font-variant-numeric:tabular-nums;}\n' +
       '.xq-tv-rankdn{color:var(--dsw-alias-state-success-primary);font-size:11px;flex:none;font-variant-numeric:tabular-nums;}\n' +
@@ -137,16 +136,12 @@ export const CSS_TEXT = '\n' +
       '.xq-periods button,.xq-modes button{font-size:11.5px;border:none;background:none;color:var(--dsw-alias-label-secondary);padding:3px 9px;border-radius:6px;cursor:pointer;transition:color .12s,background .12s;}\n' +
       '.xq-periods button:hover,.xq-modes button:hover{color:var(--dsw-alias-label-primary);}\n' +
       '.xq-periods button.xq-on,.xq-modes button.xq-on{background:color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent);color:var(--dsw-alias-brand-primary);font-weight:700;}\n' +
-      '.xq-chart{width:100%;height:auto;display:block;}\n' +
-      '.xq-chart-pan{cursor:crosshair;touch-action:none;}\n' +
-      '.xq-chart-pan:active{cursor:grabbing;}\n' +
       '.xq-chart-wrap{position:relative;}\n' +
       '.xq-tip{position:absolute;top:4px;z-index:5;pointer-events:none;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:4px 8px;font-size:10.5px;line-height:1.6;color:var(--dsw-alias-label-primary);box-shadow:0 4px 14px rgba(0,0,0,.28);white-space:nowrap;}\n' +
       '.xq-tip-d{font-weight:700;}\n' +
       '.xq-tip-r{display:flex;gap:8px;}\n' +
       '.xq-tip-k{color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-chart-labels{display:flex;justify-content:space-between;font-size:10.5px;color:var(--dsw-alias-label-tertiary);margin-top:3px;}\n' +
-      '.xq-ma-legend{display:flex;gap:10px;font-size:10.5px;color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-klc{height:300px;width:100%;min-width:0;cursor:grab;}\n' +
       '.xq-klc.xq-dragging{cursor:grabbing;}\n' +
       '.xq-klc-min{height:230px;}\n' +

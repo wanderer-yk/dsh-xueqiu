@@ -158,3 +158,28 @@ export function mergeNewsPage(current, incoming, cap) {
   if (!fresh.length) return { list: cur, hasMore: false }
   return { list: cur.concat(fresh).slice(-(cap || 500)), hasMore: true }
 }
+
+// ---------- 指数/自选拆分 + 周期标签（2026-12-16 从 plugin.js 下沉，两处消费面共用） ----------
+
+// A股核心指数符号表：共享行情流的"指数"侧（面板指数卡/徽章指数区/符号表去重共用）
+export const INDEX_SYMBOLS = ['SH000001', 'SZ399001', 'SZ399006', 'SH000688']
+const INDEX_SET = {}
+for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
+
+// 拆分共享行情流：指数行按流序入 idxRows；其余进 bySym（symbol→行），供按用户自选
+// 顺序还原（共享流符号表是排序后的）。原 plugin.js useWatchlistData/MiniBadge 双份内联。
+export function splitQuotes(list) {
+  const idxRows = []
+  const bySym = {}
+  const rows = Array.isArray(list) ? list : []
+  for (let i = 0; i < rows.length; i++) {
+    const q = rows[i]
+    if (INDEX_SET[q.symbol]) idxRows.push(q)
+    else bySym[q.symbol] = q
+  }
+  return { idxRows: idxRows, bySym: bySym }
+}
+
+// K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
+// 原本走 lb[p]||p fallback，统一后行为等价——'1m' 不在其 ps 列表中永不命中）
+export const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }

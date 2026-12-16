@@ -121,7 +121,8 @@ jobs:
           XQ_FORCE_PS51: '1'
 
   # Playwright 浏览器 E2E（试点 lane，2026-12-14 起）：webServer 托管合成引导实例
-  # （e2e/start-dsh.mjs），18 断言全量覆盖（迁移自旧 browser-interact.sh，2026-12-14 换血：删旧 lane 与 agent-browser 依赖，
+  # （e2e/start-dsh.mjs），badge.spec.mjs 10 测试全量覆盖（7 必跑 + 3 带环境豁免守卫，迁移自旧
+  # browser-interact.sh 的 17 项 pass 断言；2026-12-14 换血：删旧 lane 与 agent-browser 依赖，
   # 回滚 = revert 对应 commit）。架构与踩坑见 docs/E2E-PLAYWRIGHT.md。
   e2e-playwright:
     # 钉 24.04：26.04 runner 上 Playwright 1.58 不支持装 chromium

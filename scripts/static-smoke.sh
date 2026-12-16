@@ -223,15 +223,8 @@ else
   fail "无 Origin 直调未被拦截"
 fi
 
-# ---- 可选浏览器层 ----
-if [ "${SMOKE_BROWSER:-0}" = "1" ] && command -v agent-browser >/dev/null 2>&1; then
-  say "-- 附: 浏览器徽章"
-  agent-browser open "http://127.0.0.1:$PORT/" >/dev/null 2>&1
-  sleep 6
-  RES=$(timeout 25 agent-browser eval 'document.querySelector(".xq-badge") ? "BADGE_OK" : "NO_BADGE"' 2>/dev/null)
-  agent-browser close >/dev/null 2>&1
-  [ "$RES" = '"BADGE_OK"' ] && pass "浏览器徽章挂载" || fail "浏览器徽章未挂载 ($RES)"
-fi
+# （SMOKE_BROWSER/agent-browser 浏览器层已随 2026-12-14 agent-browser 退役删除；
+#   浏览器覆盖由 Playwright e2e lane 承担）
 
 say ""
 if [ "$FAIL" = 0 ]; then

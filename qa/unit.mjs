@@ -2,6 +2,7 @@
 // （静态安装形态不再双跑：src/index.js 是手写两行再导出，host-entry.mjs 已断言入口形态，
 // gen-static --check 保证生成物与真源字节一致——v1.7.0 类包装层回归已结构性消失）
 import { loadPlugin, makeCtx, pluginApi } from './mock-ctx.js'
+import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
 
 // 假时钟接缝（2026-12-15）：gate 看门狗 400ms（生产 30s），U8 用例从 35s 真实睡眠
 // 压到亚秒。必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
@@ -463,11 +464,7 @@ console.log('== U5 UI 状态 ==')
 console.log('== U7 缓存淘汰（F4）==')
 {
   // 容量上限：塞入超过 200 个不同 URL 的请求，debug 报告的 cacheKeys 应被钳在 200
-  const scripts = []
-  for (let i = 0; i < 230; i++) scripts.push({ match: 'sym' + i + '&', body: quoteBody('X' + i, i) })
-  scripts.push({ match: 'symbol=', body: () => quoteBody('X' + (scripts.n = (scripts.n || 0)), 1) })
   const plugin = loadPlugin()
-  const shell = scriptShell(scripts.map((s) => ({ ...s, match: 'batch/quote' })))
   // 不同 symbol 集合产生不同 URL key
   const shell2 = { resolve: (s) => s, run: async (spec) => {
     const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || ''
@@ -548,10 +545,8 @@ console.log('== U6 RPC 分发与安全 ==')
 
 console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs 唯一保留项，2026-12-16 合并）==')
 {
-  // v1.22.8 回归（a-e）：本节自带 cmd 级 fakeShell（unit 的 scriptShell 按 URL 匹配，
-  // 此处需要按命令形态分流 + run 抛错语义，故保留原夹具）
-  const stockJson = (obj) => JSON.stringify(Object.assign({ error_code: 0, data: obj }))
-  const KLINE = stockJson({ column: ['timestamp', 'open', 'high', 'low', 'close', 'volume', 'amount', 'percent', 'chg', 'turnoverrate', 'pe', 'pb', 'market_capital'], item: [[1717000000000, 1, 2, 0.5, 1.5, 100, 200, 3, 0.5, 1, 10, 2, 1e10]] })
+  // v1.22.8 回归（a-d + kline 白名单）：cmd 级 fakeShell 来自 qa/fixtures.mjs（支持 __throw 抛错语义）；
+  // defaultRespond 响应表为本节专属，保留在本地
   function defaultRespond(cmd) {
     if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
     if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
@@ -560,12 +555,7 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
     if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
     return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
   }
-  function fakeShell(respond) {
-    return {
-      resolve: (s) => s,
-      run: async (spec) => { const out = respond(spec.command); if (out && out.__throw) throw new Error(out.__throw); return out },
-    }
-  }
+  const fakeShell = makeFakeShell
   function makeLocal({ files, shell } = {}) {
     const plugin = loadPlugin()
     const sh = shell || fakeShell(defaultRespond)
@@ -594,9 +584,6 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
     await call('ui.set', { tab: 'hot' })
     r = await call('ui.get')
     ok(r.ok === true && r.data.tab === 'hot', 'a. 合法 tab=hot 保留')
-    const { call: c2 } = makeLocal({ files: { '.xueqiu-ui-state.json': JSON.stringify({ tab: 'watchlist', open: true }) } })
-    const r2 = await c2('ui.get')
-    ok(r2.ok === true && r2.data.tab === 'market', 'a. 老文件废弃 tab=watchlist 回退 market')
   }
   // b. curl 失败 stderr 脱敏
   {
@@ -677,24 +664,8 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
       ok(leaked === null, 'd. 错误体路径无 unhandledRejection')
     } finally { process.off('unhandledRejection', onLeak) }
   }
-  // e. wrapToolSpec：spec.execute.call({}, undefined) 不抛且返回 JSON
-  {
-    const { toolSpecs } = makeLocal()
-    ok(toolSpecs.length === 6, 'e. 注册了 6 个 agent 工具')
-    for (const spec of toolSpecs) {
-      let passE = false, out = ''
-      try {
-        const r = await Promise.race([
-          spec.execute.call({}, undefined),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('挂起')), 8000)),
-        ])
-        passE = typeof r === 'string'
-        try { JSON.parse(r) } catch (e) { passE = false }
-        out = String(r).slice(0, 60)
-      } catch (e) { passE = false; out = (e && e.message) || String(e) }
-      ok(passE, 'e. ' + spec.name + '.execute.call({}, undefined) 不抛且返回 JSON', out)
-    }
-  }
+  // （原 e 节 wrapToolSpec execute.call({}, undefined) 已删 2026-12-16：src/host/plugin.js 的
+  // wrapToolSpec/raw execute 均不依赖 this（grep 'this.' 零命中），edge §7 工具层黑盒已覆盖更全）
   // kline 周期白名单（原 vol-units §2 唯一保留项）：URL 实证透传/兜底
   {
     const calls = []

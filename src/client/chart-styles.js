@@ -22,6 +22,15 @@ export function klcPalette() {
   }
 }
 
+// 分钟涨跌面积色：分时按最新价相对昨收定涨跌，面积线色 + 10% 透明底
+// （挂载/盘中热更新两处 setStyles 与 klcStyles 分钟分支共用的单一出处）
+export function minuteArea(pal, up) {
+  return {
+    lineColor: up ? pal.up : pal.down,
+    backgroundColor: up ? 'rgba(239,68,68,0.10)' : 'rgba(34,197,94,0.10)'
+  }
+}
+
 export function klcStyles(kind, pal) {
   const s = {
     grid: { horizontal: { color: pal.grid }, vertical: { show: false } },
@@ -70,7 +79,8 @@ export function klcStyles(kind, pal) {
   if (kind === 'minute') {
     // 分时：面积图 + 昨收虚线 + 均价线（xq-minute 指标），涨跌色由调用方按收盘定
     s.candle.type = 'area'
-    s.candle.area = { lineSize: 1.4, lineColor: pal.up, backgroundColor: 'rgba(239,68,68,0.10)', value: 'close', smooth: false }
+    const ma = minuteArea(pal, true)
+    s.candle.area = { lineSize: 1.4, lineColor: ma.lineColor, backgroundColor: ma.backgroundColor, value: 'close', smooth: false }
     s.candle.priceMark = { high: { color: pal.text }, low: { color: pal.text }, last: { upColor: pal.up, downColor: pal.down, noChangeColor: pal.text, text: { color: pal.text } } }
     // 分时悬停信息已由自定义 .xq-tip（价/均价/涨跌）承担；面积图开=高=低=收同值，
     // canvas OHLC 图例纯冗余且与 .xq-tip 双份叠加 → 蜡烛与指标图例整体关闭

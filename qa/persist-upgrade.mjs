@@ -6,6 +6,7 @@ import { readFileSync, copyFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadPlugin, makeCtx } from './mock-ctx.js'
+import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
 
 const results = []
 function record(name, pass, detail) {
@@ -13,8 +14,7 @@ function record(name, pass, detail) {
   console.log((pass ? '✅' : '❌') + ' ' + name + (!pass && detail ? '  >> ' + detail : ''))
 }
 
-const stockJson = (obj) => JSON.stringify(Object.assign({ error_code: 0, data: obj }))
-const KLINE = stockJson({ column: ['timestamp','open','high','low','close','volume','amount','percent','chg','turnoverrate','pe','pb','market_capital'], item: [[1717000000000, 1, 2, 0.5, 1.5, 100, 200, 3, 0.5, 1, 10, 2, 1e10]] })
+// stockJson/KLINE/makeFakeShell 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属
 function defaultRespond(cmd) {
   if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
   if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
@@ -23,10 +23,7 @@ function defaultRespond(cmd) {
   if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ stock_symbol: 'SH600519' }, { stock_symbol: '00700' }] }) }, stderr: { text: '' } }
   return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
 }
-function fakeShell(respond) {
-  const r = respond || defaultRespond
-  return { resolve: (s) => s, run: async (spec) => r(spec.command) }
-}
+const fakeShell = (respond) => makeFakeShell(respond || defaultRespond)
 
 function makePlugin({ files, shell } = {}) {
   const plugin = loadPlugin()

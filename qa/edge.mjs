@@ -1,5 +1,6 @@
 // /tmp/host-edge-test.mjs — dsh-xueqiu host.js 黑盒边界测试（离线，fake shell）
 import { loadPlugin, makeCtx } from './mock-ctx.js'
+import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
 
 // 假时钟接缝（2026-12-15）：退避基数 10ms（生产 2s）、预播种 race 看门狗 300ms（生产 20s）。
 // 必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
@@ -14,8 +15,7 @@ function record(group, name, pass, detail) {
 }
 
 // ---- fake shell：按 URL 关键字返回脚本化 JSON；可整体覆盖行为 ----
-const stockJson = (obj) => JSON.stringify(Object.assign({ error_code: 0, data: obj }))
-const KLINE = stockJson({ column: ['timestamp','open','high','low','close','volume','amount','percent','chg','turnoverrate','pe','pb','market_capital'], item: [[1717000000000, 1, 2, 0.5, 1.5, 100, 200, 3, 0.5, 1, 10, 2, 1e10]] })
+// （stockJson/KLINE/makeFakeShell 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属）
 function defaultRespond(cmd) {
   if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'HTTP/1.1 200 OK\nset-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
   if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
@@ -32,15 +32,7 @@ function defaultRespond(cmd) {
   if (cmd.includes('portfolio')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
   return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
 }
-function fakeShell(respond) {
-  const r = respond || defaultRespond
-  const calls = []
-  return {
-    calls,
-    resolve: (s) => s,
-    run: async (spec) => { calls.push(spec.command); const out = r(spec.command); if (out && out.__hang) return new Promise(() => {}); return out },
-  }
-}
+const fakeShell = (respond) => makeFakeShell(respond || defaultRespond)
 
 // 建插件实例：files 预置持久化文件，shell 可覆盖
 function makePlugin({ files, shell } = {}) {

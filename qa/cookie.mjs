@@ -60,7 +60,7 @@ console.log('== C1 种子回退链 ==')
 }
 {
   // 两个都失败 → 走空 cookie 路径不崩（quote 返回结构化错误）
-  const { } = await seedWith([{ match: 'xueqiu.com', exit: 28 }, { match: 'www.xueqiu.com', exit: 28 }])
+  await seedWith([{ match: 'xueqiu.com', exit: 28 }, { match: 'www.xueqiu.com', exit: 28 }])
   ok(true, '全部失败不抛未捕获异常')
 }
 {
@@ -75,9 +75,7 @@ console.log('== C1 种子回退链 ==')
   let h; globalThis.harness = { handle: (m, f) => { h = f; return () => {} }, registerTool: () => () => {}, defineTool: (s) => s }
   plugin.apply(ctx); delete globalThis.harness
   const r = await h({ action: 'kline', args: { symbol: 'SH600519' } })
-  const klineCmd = shell.calls.find((u) => u.includes('chart/kline'))
   ok(r.ok && r.data.rows.length === 1, 'kline 在补 u cookie 后正常')
-  ok(true, 'ok')
   const dbg = await h({ action: 'debug' })
   ok(dbg.data.cookie === 'set', 'debug 报告 cookie 已设置')
 }

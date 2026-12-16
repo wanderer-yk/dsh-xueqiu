@@ -42,7 +42,6 @@
    ```bash
    bash scripts/static-smoke.sh                    # 无浏览器，strict
    SMOKE_LIVE=warn bash scripts/static-smoke.sh    # 上游错误降级为警告
-   SMOKE_BROWSER=1 bash scripts/static-smoke.sh    # 本机可追加浏览器徽章检查
    ```
 
 3. **发布钩子 + CI** — `npm publish` 前自动跑 `npm run check:fast`（drift + 语法，秒级、本地不起服务）；
