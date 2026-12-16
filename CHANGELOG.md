@@ -6,6 +6,9 @@
 ## 📋 更新日志
 
 
+- **1.28.2**（2026-12-16）
+  - 收录 1.28.1 发布后紧接的两批修复：**修复底部指数条混入自选股**（P3 轮询合并漏掉指数过滤的回归，2026-12-16 用户实证）；v1.25.0 以来四路专项复审落地（指数展示顺序修正、面板打开立即拉取、fetch/curl 双路径对称化、`./dynamic/*` 死导出清理、CI 新增 fetch 主路径每日真连对照步）。详见 1.28.1 条目"同批收录"与 commit b73971c。
+
 - **1.28.1**（2026-12-16）
   - **修复：npm 包缺 `src/host/` 导致安装即失败**（`ERR_MODULE_NOT_FOUND: .../src/host/plugin.js`）。v1.25.1 起 host 静态入口改为两行 ESM 再导出，但 `package.json` 的 `files` 白名单未随之收录 `src/host/`——npm 安装路径自 v1.25.1 起全坏（本地目录 / GitHub 源安装不受影响，整树都在）。修复：`files` 收录 `src`。**防回归**：`static-smoke` 安装源改为 `npm pack` 解包目录（真实复现 npm 安装路径，files 白名单生效）——本地与 CI 均 strict 全绿实证。
   - 受影响版本：**1.25.1 ~ 1.28.0 的 npm 安装**（`dsh plugin add dsh-xueqiu`）；1.28.1 起恢复。GitHub 源与本地目录安装不受影响。
@@ -234,6 +237,9 @@
 
 ## Changelog (English)
 
+
+- **1.28.2** (2026-12-16)
+  - Carries the two batches that landed right after 1.28.1 was published: **fixed the bottom ticker mixing in watchlist stocks** (a P3 polling-merge regression, user-reported 2026-12-16) and the full landing of the four-way v1.25.0+ review (index display order fixed, panel-open fetches immediately, fetch/curl path symmetry, dead `./dynamic/*` export removed, CI now exercises the fetch main transport daily). See the 1.28.1 entry ("Also included") and commit b73971c.
 
 - **1.28.1** (2026-12-16)
   - **Fixed: the npm package was missing `src/host/`, breaking installs outright** (`ERR_MODULE_NOT_FOUND: .../src/host/plugin.js`). Since v1.25.1 the host static entry is a two-line ESM re-export, but the `files` allowlist in `package.json` never gained `src/host/` — the npm install path has been broken since v1.25.1 (local-directory and GitHub installs were unaffected; the whole tree is present there). Fix: `files` now includes `src`. **Regression guard**: `static-smoke` now installs from an `npm pack` extraction (faithfully reproducing the npm install path with the files allowlist applied) — proven green locally and in CI under strict mode.
