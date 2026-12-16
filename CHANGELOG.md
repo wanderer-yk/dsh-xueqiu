@@ -6,6 +6,10 @@
 ## 📋 更新日志
 
 
+- **1.28.1**（2026-12-16）
+  - **修复：npm 包缺 `src/host/` 导致安装即失败**（`ERR_MODULE_NOT_FOUND: .../src/host/plugin.js`）。v1.25.1 起 host 静态入口改为两行 ESM 再导出，但 `package.json` 的 `files` 白名单未随之收录 `src/host/`——npm 安装路径自 v1.25.1 起全坏（本地目录 / GitHub 源安装不受影响，整树都在）。修复：`files` 收录 `src`。**防回归**：`static-smoke` 安装源改为 `npm pack` 解包目录（真实复现 npm 安装路径，files 白名单生效）——本地与 CI 均 strict 全绿实证。
+  - 受影响版本：**1.25.1 ~ 1.28.0 的 npm 安装**（`dsh plugin add dsh-xueqiu`）；1.28.1 起恢复。GitHub 源与本地目录安装不受影响。
+
 - **1.28.0**（2026-12-16）
   - 修复：K线工具卡片周期丸恒显"日K"——`kline` RPC 现回填白名单化后的真实周期（此前恒 `null`），非日K卡片显示正确。
   - 稳定性：登录 Cookie 被判失效后进入 5 分钟降级记忆——冷却窗内请求直接走匿名通道，不再每个请求先烧一次登录态（上游请求量减半，降低风控面）；粘贴新 Cookie 登录即重置。配套：`ensureCookie(force)` 不再搭在途播种拿回旧 cookie、并发 force 防双播、冷却窗路径纳入闸外预播种（消除最坏 ~45s 撞穿 30s 看门狗的假超时）。
@@ -229,6 +233,10 @@
 
 ## Changelog (English)
 
+
+- **1.28.1** (2026-12-16)
+  - **Fixed: the npm package was missing `src/host/`, breaking installs outright** (`ERR_MODULE_NOT_FOUND: .../src/host/plugin.js`). Since v1.25.1 the host static entry is a two-line ESM re-export, but the `files` allowlist in `package.json` never gained `src/host/` — the npm install path has been broken since v1.25.1 (local-directory and GitHub installs were unaffected; the whole tree is present there). Fix: `files` now includes `src`. **Regression guard**: `static-smoke` now installs from an `npm pack` extraction (faithfully reproducing the npm install path with the files allowlist applied) — proven green locally and in CI under strict mode.
+  - Affected: **npm installs of 1.25.1 ~ 1.28.0** (`dsh plugin add dsh-xueqiu`); restored from 1.28.1. GitHub and local-directory installs were unaffected.
 
 - **1.28.0** (2026-12-16)
   - Fixed: K-line tool cards always showed "日K" as the period pill — the `kline` RPC now returns the whitelisted period (previously always `null`), so non-daily cards display correctly.

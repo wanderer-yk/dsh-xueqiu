@@ -64,8 +64,19 @@ fi
 
 # ---- 1. 安装 ----
 say "-- 1/7 安装 (dsh plugin add)"
-if (cd "$TMP" && DSH_HOME="$TMP" "$DSH_BIN" plugin --profile web add "$PLUGIN_DIR" >"$TMP/install.log" 2>&1); then
-  pass "安装成功"
+# 默认装 npm pack 解包目录——真实复现 npm 安装路径（files 白名单生效）。
+# v1.25.1~v1.28.0 曾因 files 漏掉 src/host/ 导致 npm 包全坏而本地/CI 目录安装全绿
+# （2026-12-16 用户实证 ERR_MODULE_NOT_FOUND）；SMOKE_SRC=dir 可退回装本地目录。
+if [ "${SMOKE_SRC:-tarball}" = "tarball" ]; then
+  (cd "$PLUGIN_DIR" && npm pack --pack-destination "$TMP" >"$TMP/pack.log" 2>&1) || { fail "npm pack 失败"; tail -5 "$TMP/pack.log" | sed 's/^/     /'; exit 1; }
+  TARBALL=$(tail -1 "$TMP/pack.log")
+  mkdir -p "$TMP/pkg" && tar xzf "$TMP/$TARBALL" -C "$TMP/pkg" --strip-components=1
+  ADD_TARGET="$TMP/pkg"
+else
+  ADD_TARGET="$PLUGIN_DIR"
+fi
+if (cd "$TMP" && DSH_HOME="$TMP" "$DSH_BIN" plugin --profile web add "$ADD_TARGET" >"$TMP/install.log" 2>&1); then
+  pass "安装成功（源: ${SMOKE_SRC:-tarball}）"
 else
   fail "安装失败 — 用户第一步就走不通"
   tail -8 "$TMP/install.log" 2>/dev/null | sed 's/^/     /'
