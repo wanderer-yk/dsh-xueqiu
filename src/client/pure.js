@@ -163,7 +163,7 @@ export function mergeNewsPage(current, incoming, cap) {
 
 // A股核心指数符号表：共享行情流的"指数"侧（面板指数卡/徽章指数区/符号表去重共用）
 export const INDEX_SYMBOLS = ['SH000001', 'SZ399001', 'SZ399006', 'SH000688']
-const INDEX_SET = {}
+export const INDEX_SET = {}
 for (let i = 0; i < INDEX_SYMBOLS.length; i++) INDEX_SET[INDEX_SYMBOLS[i]] = true
 
 // 拆分共享行情流：指数行按流序入 idxRows；其余进 bySym（symbol→行），供按用户自选

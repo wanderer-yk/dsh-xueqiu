@@ -15,6 +15,11 @@ function ok(cond, name, detail) {
 const api = { ...pure, makeIndexPoll, makeUiStore }
 const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore'.split(',')
 ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 24 个函数')
+// 真 ESM 链接哨兵（2026-12-16 复审）：gen-static 的拼接产物共享作用域，会掩盖
+// "plugin.js import 了 pure.js 未 export 的符号"这类链接错误（INDEX_SET 曾中招）——
+// 两条断言分别在真 ESM 下把 pure.js 与整条 client 依赖链各链接一遍
+ok(api.INDEX_SET.SH000001 === true && api.INDEX_SET.SZ399001 === true && Array.isArray(api.INDEX_SYMBOLS), 'INDEX_SET/INDEX_SYMBOLS 导出可用（plugin.js import 依赖）')
+try { await import('../src/client/plugin.js'); ok(true, 'plugin.js 真 ESM 链接冒烟（依赖链全量解析）') } catch (e) { ok(false, 'plugin.js 真 ESM 链接冒烟（依赖链全量解析）', e && e.message) }
 
 console.log('== 格式化 ==')
 ok(api.pad2(3) === '03' && api.pad2(12) === '12' && api.pad2(0) === '00', 'pad2 补零')
