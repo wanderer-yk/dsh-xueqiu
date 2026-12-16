@@ -132,3 +132,29 @@ export function klcPrecision(rows, hint) {
     return Math.max(0, Math.min(4, d || 2))
   } catch (e) { return 2 }
 }
+
+// ---------- K线历史前插 / 快讯翻页（2026-12-15 从 plugin.js 下沉，可单测的纯决策） ----------
+
+// K线周期 → 相邻 bar 最小间隔（ms）。month 锚点实时滚动、与上一根 gap 可小至 21 天，
+// 故步长取 20 天（< 任何可能 gap，见 plugin.js dataLoader 注释的 inclusive 语义判别）
+const KLINE_STEP = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '60m': 36e5, day: 864e5, week: 6048e5, month: 1728e6 }
+export function klineStepFor(period) { return KLINE_STEP[period] || 864e5 }
+
+// 前插请求的 begin：最早一根时间戳回退一个安全步长（上游 inclusive 语义），钳到 ≥0；
+// 无最早时间戳（空缓冲）返回 0（调用方跳过前插）
+export function klineBeginFor(period, earliestTs) {
+  const raw = Number(earliestTs) || 0
+  if (!raw) return 0
+  return Math.max(0, raw - klineStepFor(period))
+}
+
+// 快讯翻页合并：按 id 去重保序 + 尾部截断（cap 防长翻页无上限累积）。
+// 返回 { list, hasMore }——hasMore=false 表示整页全是已见条目（触底）
+export function mergeNewsPage(current, incoming, cap) {
+  const seen = {}
+  const cur = Array.isArray(current) ? current : []
+  cur.forEach(function (it) { seen[it.id] = true })
+  const fresh = (Array.isArray(incoming) ? incoming : []).filter(function (it) { return !seen[it.id] })
+  if (!fresh.length) return { list: cur, hasMore: false }
+  return { list: cur.concat(fresh).slice(-(cap || 500)), hasMore: true }
+}

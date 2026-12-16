@@ -394,6 +394,32 @@ function klcPrecision(rows, hint) {
   } catch (e) { return 2 }
 }
 
+// ---------- K线历史前插 / 快讯翻页（2026-12-15 从 plugin.js 下沉，可单测的纯决策） ----------
+
+// K线周期 → 相邻 bar 最小间隔（ms）。month 锚点实时滚动、与上一根 gap 可小至 21 天，
+// 故步长取 20 天（< 任何可能 gap，见 plugin.js dataLoader 注释的 inclusive 语义判别）
+const KLINE_STEP = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '60m': 36e5, day: 864e5, week: 6048e5, month: 1728e6 }
+function klineStepFor(period) { return KLINE_STEP[period] || 864e5 }
+
+// 前插请求的 begin：最早一根时间戳回退一个安全步长（上游 inclusive 语义），钳到 ≥0；
+// 无最早时间戳（空缓冲）返回 0（调用方跳过前插）
+function klineBeginFor(period, earliestTs) {
+  const raw = Number(earliestTs) || 0
+  if (!raw) return 0
+  return Math.max(0, raw - klineStepFor(period))
+}
+
+// 快讯翻页合并：按 id 去重保序 + 尾部截断（cap 防长翻页无上限累积）。
+// 返回 { list, hasMore }——hasMore=false 表示整页全是已见条目（触底）
+function mergeNewsPage(current, incoming, cap) {
+  const seen = {}
+  const cur = Array.isArray(current) ? current : []
+  cur.forEach(function (it) { seen[it.id] = true })
+  const fresh = (Array.isArray(incoming) ? incoming : []).filter(function (it) { return !seen[it.id] })
+  if (!fresh.length) return { list: cur, hasMore: false }
+  return { list: cur.concat(fresh).slice(-(cap || 500)), hasMore: true }
+}
+
 // qa 兼容的共享行情轮询层工厂（原 makeIndexPoll：面板/徽章/指数条三组件合一）。
 // P3（2026-12-11）扩展：
 //   - 动态符号表：deps.getSymbols() 每次拉取时求值（指数 ∪ 自选，随面板开合增减）；
@@ -1289,15 +1315,12 @@ exports.default = {
         setNewsMore(true)
         call('news', { count: 20, max_id: maxId }).then(function (res) {
           if (hotSeq.current !== my) { setNewsMore(false); return }   // 期间数据已重置：本次翻页作废
-          const items = (res && res.items) || []
-          const seen = {}
-          newsRef.current.forEach(function (it) { seen[it.id] = true })
-          const fresh = items.filter(function (it) { return !seen[it.id] })
-          if (!fresh.length) setNewsNoMore(true)
+          // 去重保序 + 500 条截断（mergeNewsPage 纯函数，qa/client-pure.mjs 直测）
+          const merged = mergeNewsPage(newsRef.current, (res && res.items) || [])
+          if (!merged.hasMore) setNewsNoMore(true)
           else {
-            const next = newsRef.current.concat(fresh).slice(-500)   // 翻页上限 500 条：防长翻页无上限累积
-            newsRef.current = next
-            setNews(next)
+            newsRef.current = merged.list
+            setNews(merged.list)
           }
           setNewsMore(false)
         }).catch(function () {
@@ -1332,11 +1355,9 @@ exports.default = {
         if (!raw) return []
         // begin 回退一个安全步长：上游实测（2026-10 判别）为 inclusive 语义——返回 timestamp ≤ begin
         // 的最近 N 根。begin=raw 也能工作（raw 本身被客户端 timestamp < 过滤），回退步长只为
-        // 防上游语义漂移时 add 为空导致 forward:false 截断。步长必须 ≤ 相邻 bar 最小间隔，
-        // 否则漏 bar：day/week/分钟线间隔恒定取一个周期；month 的"当月未收线 bar"锚点实时
-        // 滚动，实测与上一根 gap 可小至 21 天，故取 20 天（< 任何可能 gap）
-        const STEP = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '60m': 36e5, day: 864e5, week: 6048e5, month: 1728e6 }
-        const begin = Math.max(0, raw - (STEP[klinePeriod] || 864e5))
+        // 防上游语义漂移时 add 为空导致 forward:false 截断（步长表/钳制在 pure.klineBeginFor，
+        // qa/client-pure.mjs 直测）
+        const begin = klineBeginFor(klinePeriod, raw)
         return call('kline', { symbol: view, period: klinePeriod, count: 500, begin: begin }).then(function (res) {
           const rows = (res && res.rows) || []
           if (rows.length) earlierPages.current++
@@ -2205,14 +2226,14 @@ exports.default = {
       const effW = (ui.badgeW !== null && ui.badgeW !== undefined) ? ui.badgeW : 320
       // 区域模式：前 12 只全部平铺（换行）；单行模式：轮动页（页码指示）
       function wItem(q) {
-        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
+        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol) + ' '),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
       }
       // 指数区：4 指数两列（上证 深证 创业 科创50），有自选时作为区域头部，无自选时即主体
       function idxRow(q) {
-        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
+        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol)),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])

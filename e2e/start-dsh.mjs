@@ -18,6 +18,24 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number.parseInt(process.argv[2] ?? '3080', 10)
 const dshBin = process.env.DSH_BIN ?? 'dsh'
 
+// 版本哨兵（fail-loud，2026-12-15）：CI/本地钉的 dsh 版本与 e2e lane 绑定——宿主升级后
+// 合成引导/会话格式/token 流可能静默失效而非报错（历史上 rc.2 改鉴权语义曾整 lane 假绿）。
+// 预期版本可用 DSH_EXPECTED_VERSION 覆盖；升 dsh 版本时同步改 check.yml 的安装行 + 此处。
+const DSH_EXPECTED_VERSION = process.env.DSH_EXPECTED_VERSION ?? '0.3.0-rc.1'
+try {
+  const v = spawnSync(dshBin, ['--version'], { encoding: 'utf8' })
+  const actual = String((v.stdout || '') + (v.stderr || '')).trim()
+  if (v.status !== 0 || !actual.includes(DSH_EXPECTED_VERSION)) {
+    console.error(`[start-dsh] dsh 版本哨兵失败：期望包含 "${DSH_EXPECTED_VERSION}"，实际 "${actual || '(无输出)'}"。` +
+      `\n  宿主升级后需复核 e2e lane（合成引导/会话格式迁移链/鉴权流），或用 DSH_EXPECTED_VERSION 覆盖预期。`)
+    process.exit(1)
+  }
+  console.log(`[start-dsh] dsh 版本哨兵通过：${actual}`)
+} catch (e) {
+  console.error('[start-dsh] dsh --version 执行失败：' + (e && e.message))
+  process.exit(1)
+}
+
 const SID = 'session-e2e00000-0000-4000-8000-000000000001'
 const WS_ID = 'e2e00000-0000-4000-8000-0000000000ws'
 const dshHome = path.join(root, '.e2e', 'dsh-home')

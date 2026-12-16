@@ -7,7 +7,7 @@
 
 import { CSS_TEXT } from './css.js'
 import { call } from './transport.js'
-import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision } from './pure.js'
+import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision, klineBeginFor, mergeNewsPage } from './pure.js'
 import { makeIndexPoll } from './poll.js'
 import { makeUiStore } from './ui-store.js'
 import { xqParseResult } from './parse.js'
@@ -648,15 +648,12 @@ export default {
         setNewsMore(true)
         call('news', { count: 20, max_id: maxId }).then(function (res) {
           if (hotSeq.current !== my) { setNewsMore(false); return }   // 期间数据已重置：本次翻页作废
-          const items = (res && res.items) || []
-          const seen = {}
-          newsRef.current.forEach(function (it) { seen[it.id] = true })
-          const fresh = items.filter(function (it) { return !seen[it.id] })
-          if (!fresh.length) setNewsNoMore(true)
+          // 去重保序 + 500 条截断（mergeNewsPage 纯函数，qa/client-pure.mjs 直测）
+          const merged = mergeNewsPage(newsRef.current, (res && res.items) || [])
+          if (!merged.hasMore) setNewsNoMore(true)
           else {
-            const next = newsRef.current.concat(fresh).slice(-500)   // 翻页上限 500 条：防长翻页无上限累积
-            newsRef.current = next
-            setNews(next)
+            newsRef.current = merged.list
+            setNews(merged.list)
           }
           setNewsMore(false)
         }).catch(function () {
@@ -691,11 +688,9 @@ export default {
         if (!raw) return []
         // begin 回退一个安全步长：上游实测（2026-10 判别）为 inclusive 语义——返回 timestamp ≤ begin
         // 的最近 N 根。begin=raw 也能工作（raw 本身被客户端 timestamp < 过滤），回退步长只为
-        // 防上游语义漂移时 add 为空导致 forward:false 截断。步长必须 ≤ 相邻 bar 最小间隔，
-        // 否则漏 bar：day/week/分钟线间隔恒定取一个周期；month 的"当月未收线 bar"锚点实时
-        // 滚动，实测与上一根 gap 可小至 21 天，故取 20 天（< 任何可能 gap）
-        const STEP = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '30m': 18e5, '60m': 36e5, day: 864e5, week: 6048e5, month: 1728e6 }
-        const begin = Math.max(0, raw - (STEP[klinePeriod] || 864e5))
+        // 防上游语义漂移时 add 为空导致 forward:false 截断（步长表/钳制在 pure.klineBeginFor，
+        // qa/client-pure.mjs 直测）
+        const begin = klineBeginFor(klinePeriod, raw)
         return call('kline', { symbol: view, period: klinePeriod, count: 500, begin: begin }).then(function (res) {
           const rows = (res && res.rows) || []
           if (rows.length) earlierPages.current++
@@ -1564,14 +1559,14 @@ export default {
       const effW = (ui.badgeW !== null && ui.badgeW !== undefined) ? ui.badgeW : 320
       // 区域模式：前 12 只全部平铺（换行）；单行模式：轮动页（页码指示）
       function wItem(q) {
-        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
+        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol) + ' '),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
       }
       // 指数区：4 指数两列（上证 深证 创业 科创50），有自选时作为区域头部，无自选时即主体
       function idxRow(q) {
-        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
+        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol)),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])

@@ -160,10 +160,27 @@ jobs:
   seed-probe:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    # 哨兵需要：ci-state 分支写状态（contents:write）+ 自动开/关 issue（issues:write）
+    permissions:
+      contents: write
+      issues: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Seed endpoint probe (informational, always exit 0)
-        run: node qa/probe-seed.mjs
+        run: node qa/probe-seed.mjs | tee /tmp/probe.log
+      - name: Seed-blocked sentinel（连续 ≥5 天无可用播种路径自动开 issue，恢复自动关闭）
+        # 状态存 ci-state 分支 probe-state.json（不污染 main）；判定依据 = 探针输出中
+        # 是否有"✅ 可播种"行。见 scripts/probe-sentinel.mjs 头注释（2026-12-15）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          if grep -q '✅ 可播种' /tmp/probe.log; then
+            export PROBE_OK=true
+          else
+            export PROBE_OK=false
+          fi
+          node scripts/probe-sentinel.mjs

@@ -13,8 +13,8 @@ function ok(cond, name, detail) {
 }
 
 const api = { ...pure, makeIndexPoll, makeUiStore }
-const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,makeIndexPoll,makeUiStore'.split(',')
-ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 21 个函数')
+const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore'.split(',')
+ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 24 个函数')
 
 console.log('== 格式化 ==')
 ok(api.pad2(3) === '03' && api.pad2(12) === '12' && api.pad2(0) === '00', 'pad2 补零')
@@ -234,6 +234,34 @@ console.log('== makeUiStore ==')
   un()
   ui.set({ open: false })
   ok(notified === notifiedBeforeUn, '退订后不再通知')
+}
+
+console.log('== K线前插 begin / 快讯翻页合并（2026-12-15 下沉）==')
+{
+  // 步长表：day 回退一个周期；month 特判 20 天（锚点滚动 gap 可小至 21 天）；未知周期兜底 day
+  ok(api.klineStepFor('day') === 864e5 && api.klineStepFor('5m') === 3e5, 'klineStepFor 周期→毫秒')
+  ok(api.klineStepFor('month') === 1728e6, 'month 步长 = 一个自然月（1728e6）')
+  ok(api.klineStepFor('bogus') === 864e5, '未知周期兜底 day 步长')
+  const DAY = 864e5
+  ok(api.klineBeginFor('day', DAY * 100 + 500) === DAY * 99 + 500, 'begin = 最早一根回退一个步长（inclusive 语义）')
+  ok(api.klineBeginFor('day', 100) === 0, '回退后钳到 ≥0（历史不足一个步长）')
+  ok(api.klineBeginFor('day', 0) === 0 && api.klineBeginFor('day', undefined) === 0, '空缓冲（0/undefined）返回 0 → 调用方跳过前插')
+  ok(api.klineBeginFor('month', 5e12) === 5e12 - 1728e6, 'month 用自然月步长（20 天判别见 plugin.js 注释）')
+}
+{
+  // mergeNewsPage：按 id 去重保序 + 触底判定 + 500 截断
+  const cur = [{ id: 1 }, { id: 2 }]
+  const r1 = api.mergeNewsPage(cur, [{ id: 3 }, { id: 1 }, { id: 4 }])
+  ok(r1.hasMore && r1.list.length === 4 && r1.list.map((x) => x.id).join() === '1,2,3,4', '去重保序合并')
+  const r2 = api.mergeNewsPage(cur, [{ id: 1 }, { id: 2 }])
+  ok(!r2.hasMore && r2.list === cur, '整页已见 → hasMore=false 且列表引用不变（不重置渲染）')
+  const big = Array.from({ length: 600 }, (_, i) => ({ id: 1000 + i }))
+  const r3 = api.mergeNewsPage([{ id: 0 }], big)
+  ok(r3.list.length === 500 && r3.list[0].id === 1100, '尾部截断 500 条（防长翻页无上限累积）')
+  const r4 = api.mergeNewsPage(cur, null)
+  ok(!r4.hasMore && r4.list.length === 2, 'incoming 非数组（上游异常）安全降级')
+  const r5 = api.mergeNewsPage(cur, [{ id: 9 }], 3)
+  ok(r5.list.length === 3, 'cap 参数可覆盖（当前调用传 500）')
 }
 
 console.log('\n' + (fail === 0 ? '✅' : '❌') + ` client-pure: ${pass} passed, ${fail} failed`)
