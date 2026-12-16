@@ -256,7 +256,10 @@ export default {
       // 兜底超时：调用方可传剩余预算（curl() 的 fetch 失败路径）；--max-time 比 spec 少 1s，
       // 让 curl 先于 shell 层超时自行结算，避免挂起请求占槽
       const timeoutMs = opts.timeoutMs || 15000
-      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + (opts.method || 'GET') + " '" + url + "'"
+      // method 白名单（审查 M8）：URL/body/cookie 已消毒，唯独 method 此前裸拼——
+      // 当前调用点均为内部常量，白名单是防未来外源输入的 1 行加固
+      const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : 'GET'
+      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + method + " '" + url + "'"
       cmd += " -H 'User-Agent: " + UA + "'"
       cmd += " -H 'Referer: https://www.xueqiu.com/'"
       cmd += " -H 'Accept: application/json'"
@@ -302,7 +305,12 @@ export default {
           return { kind: 'parse', message: '响应解析失败: ' + text.slice(0, 120), retryable: false }
         }
         const cls = classifyError(data)
-        if (cls) return { kind: cls.kind, message: cls.desc, code: cls.code, retryable: cls.retryable }
+        if (cls) {
+          // 未知错误码观测（审查 D1）：雪球若给 cookie 失效换新码，所有请求会直接报错而非自愈
+          // ——dbgRing 第一时间可见，不用等用户报障
+          if (cls.kind === 'api') dbgEvent('unknown-code', String(cls.code) + ' ' + String(cls.desc).slice(0, 40))
+          return { kind: cls.kind, message: cls.desc, code: cls.code, retryable: cls.retryable }
+        }
         // kline 陷阱：缺 u cookie 时返回 200 + 空 items 且无 column（静默失败）
         const d = data && data.data
         if (path.indexOf('/chart/kline') !== -1 && d && typeof d === 'object'
@@ -592,7 +600,11 @@ export default {
             const pp = fs.processPath ? await fs.processPath(targets[i]) : targets[i]
             if (sh && pp) await runShell(sh, sh.resolve({ command: "chmod 600 '" + String(pp).replace(/'/g, '') + "'", timeoutMs: 5000, stdoutMaxBytes: 1024 }))
           }
-        } catch (e) { /* 权限收紧失败：文件仍受家目录 0755 约束 */ }
+        } catch (e) {
+          // 权限收紧失败：文件仍受家目录 0755 约束；留痕可观测（审查 M7——原完全静默，
+          // debug RPC dbgRing 可见 chmod-fail，多用户机器上的用户至少有排障入口）
+          dbgEvent('chmod-fail', String((e && e.message) || e).slice(0, 60))
+        }
       }
       return target
     }

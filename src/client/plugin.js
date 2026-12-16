@@ -546,7 +546,18 @@ export default {
             if (prev !== undefined && q.current !== prev) dirs[s] = q.current > prev ? 1 : -1
             prevPrices.current[s] = q.current
           }
-          if (Object.keys(dirs).length) setFlashDir(dirs)
+          if (Object.keys(dirs).length) {
+            setFlashDir(dirs)
+            // 闪烁动画 .8s 播完即清（审查 F4）：类名残留会导致同向第二次变价时
+            // className 未变化、React 不写 DOM、动画不重放
+            setTimeout(function () {
+              setFlashDir(function (prev) {
+                const n = Object.assign({}, prev)
+                for (const k in dirs) delete n[k]
+                return Object.keys(n).length === Object.keys(prev).length ? prev : n
+              })
+            }, 900)
+          }
           setQuotes(rows)
           setErr('')
         })
@@ -898,8 +909,8 @@ export default {
         el('div', { key: 'wl', className: 'xq-grid' }, [
           el('div', { key: 'h', className: 'xq-grid-hd' }, [
             el('span', { key: 'c0' }, '名称'),
-            el('span', { key: 'c1', className: 'xq-sort-h' + (sortK === 'current' ? ' xq-sort-on' : ''), onClick: function () { props.onSort('current') } }, '现价' + arrow('current')),
-            el('span', { key: 'c2', className: 'xq-sort-h' + (sortK === 'percent' ? ' xq-sort-on' : ''), onClick: function () { props.onSort('percent') } }, '涨跌幅' + arrow('percent')),
+            el('span', { key: 'c1', className: 'xq-sort-h' + (sortK === 'current' ? ' xq-sort-on' : ''), role: 'button', tabIndex: 0, onClick: function () { props.onSort('current') }, onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSort('current') } } }, '现价' + arrow('current')),
+            el('span', { key: 'c2', className: 'xq-sort-h' + (sortK === 'percent' ? ' xq-sort-on' : ''), role: 'button', tabIndex: 0, onClick: function () { props.onSort('percent') }, onKeyDown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onSort('percent') } } }, '涨跌幅' + arrow('percent')),
             el('span', { key: 'c3' }, '成交量'),
             el('span', { key: 'c4' }, '操作')
           ]),
@@ -1173,7 +1184,9 @@ export default {
       React.useEffect(function () {
         const marketMs = marketOpen ? 20000 : 60000
         const contentMs = marketOpen ? 60000 : 180000
-        const stopA = ctx.interval(function () { if (!pageHidden()) refreshMarket() }, marketMs)
+        // 只触发行情流，不再整表 watchlist.get：60s syncWatchlist 对账已覆盖符号表传播
+        // （审查 F3——旧实现面板打开时 watchlist.get 达 3-6 次/分，纯冗余）
+        const stopA = ctx.interval(function () { if (!pageHidden()) triggerQuotes() }, marketMs)
         const stopB = ctx.interval(function () { if (!pageHidden()) refreshContent() }, contentMs)
         function onVis() {
           if (!pageHidden()) { refreshMarket(); refreshContent() }
@@ -1258,7 +1271,7 @@ export default {
         }, loading ? [el('span', { key: 's', className: 'xq-refresh-spin' }, '⟳'), ' 刷新中'] : '刷新')
       ]))
 
-      const errBox = err ? el('div', { className: 'xq-err' }, err) : null
+      const errBox = err ? el('div', { className: 'xq-err', role: 'alert' }, err) : null
 
       let content
       if (loginOpen) {
@@ -1589,6 +1602,11 @@ export default {
         className: 'xq-badge', 'data-testid': 'xq-badge',
         style: style,
         title: '点击开合行情面板 · 拖动调整位置 · 右下角 ⤡ 调宽度（双击复位）',
+        role: 'button', tabIndex: 0, 'aria-label': '行情区域：点击或按回车开合面板',
+        onKeyDown: function (e) {
+          // a11y 最小集（2026-12-15 审查 F5）：键盘开合与点击同语义（拖拽仍为 pointer 专属）
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ui.set({ open: !ui.open }) }
+        },
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp,
         // 触屏被系统手势抢占时只清理复位：误走 onUp 的 !moved 分支会 toggle 面板开合
         onPointerCancel: function () { badgeDrag = null; badgeMoved = false }

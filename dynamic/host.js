@@ -674,7 +674,8 @@ return {
       const shell = getShell();
       if (!shell) throw new Error("shell 服务不可用，无法访问雪球");
       const timeoutMs = opts.timeoutMs || 15e3;
-      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + (opts.method || "GET") + " '" + url + "'";
+      const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : "GET";
+      let cmd = CURL + " -s --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + method + " '" + url + "'";
       cmd += " -H 'User-Agent: " + UA + "'";
       cmd += " -H 'Referer: https://www.xueqiu.com/'";
       cmd += " -H 'Accept: application/json'";
@@ -716,7 +717,10 @@ return {
           return { kind: "parse", message: "响应解析失败: " + text.slice(0, 120), retryable: false };
         }
         const cls = classifyError(data);
-        if (cls) return { kind: cls.kind, message: cls.desc, code: cls.code, retryable: cls.retryable };
+        if (cls) {
+          if (cls.kind === "api") dbgEvent("unknown-code", String(cls.code) + " " + String(cls.desc).slice(0, 40));
+          return { kind: cls.kind, message: cls.desc, code: cls.code, retryable: cls.retryable };
+        }
         const d = data && data.data;
         if (path.indexOf("/chart/kline") !== -1 && d && typeof d === "object" && !Array.isArray(d.column) && String(d.items_size || "0") === "0") {
           return { kind: "empty_kline", message: "无K线数据（检查代码是否正确，如 SH600519；大陆网络下也可能是 cookie 种子不完整）", retryable: true };
@@ -985,6 +989,7 @@ return {
             if (sh && pp) await runShell(sh, sh.resolve({ command: "chmod 600 '" + String(pp).replace(/'/g, "") + "'", timeoutMs: 5e3, stdoutMaxBytes: 1024 }));
           }
         } catch (e) {
+          dbgEvent("chmod-fail", String(e && e.message || e).slice(0, 60));
         }
       }
       return target;

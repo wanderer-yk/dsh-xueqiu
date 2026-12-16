@@ -6,11 +6,9 @@ import { spawnSync } from 'node:child_process'
 
 const FAST = [
   'qa/fence.mjs',           // 安全栅栏（dispatch/同源/注入面）
-  'qa/regress-v1228.mjs',   // v1.22.8 回归（lastSyncAt 推进/unhandledRejection 防线）
   'qa/persist-upgrade.mjs', // 持久化升级演练（真实用户数据形态）
   'qa/state-paths.mjs',     // 状态文件路径
-  'qa/vol-units.mjs',       // 成交量单位/kline 周期白名单
-  'qa/client-pure.mjs',     // client 纯函数 + poll 层
+  'qa/client-pure.mjs',     // client 纯函数 + poll 层（含 fmtVol 市场细则/klineBegin/mergeNewsPage）
   'qa/cache.mjs',           // TTL/容量/FIFO 淘汰（假时钟）
   'qa/client-bundle.mjs',   // 静态 client bundle eval 冒烟
   'qa/scheduler.mjs',       // 调度闸不变式（假时钟）
@@ -18,7 +16,7 @@ const FAST = [
   'qa/host-entry.mjs',      // 静态入口形态
 ]
 const SLOW = [
-  'qa/unit.mjs',            // 整插件行为（80 断言，假时钟接缝已压到亚秒级睡眠）
+  'qa/unit.mjs',            // 整插件行为（含 U9 回归合并：v1.22.8 a-e + kline 周期白名单）
   'qa/cookie.mjs',          // 播种链/种子回退
   'qa/edge.mjs',            // 黑盒边界（假时钟接缝已压退避/预播种）
 ]

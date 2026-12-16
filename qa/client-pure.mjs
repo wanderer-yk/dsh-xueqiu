@@ -28,6 +28,15 @@ ok(api.fmtVol(1000000, 'SH600519') === '1.00万手', 'fmtVol A股 ÷100 转手')
 ok(api.fmtVol(1000000, '00700') === '100.00万股' && api.fmtVol(1000000, 'AAPL') === '100.00万股', 'fmtVol 港美股按股')
 ok(api.fmtVol(550, 'SZ300750') === '6手', 'fmtVol A股零头四舍五入（5.5手→6手）')
 ok(api.fmtVol(null, 'SH600519') === '--' && api.fmtVol('x', 'SH600519') === '--', 'fmtVol 空值/非法')
+// 市场感知细则（原 vol-units §1 唯一保留项，2026-12-16 合并）：雪球 volume 全市场为「股」
+ok(api.fmtVol(33102261000, 'SH000001') === '3.31亿手', 'fmtVol A股指数 331亿股 → 亿手')
+ok(api.fmtVol(950, 'SH600519') === '10手', 'fmtVol A股 950股 → 10手（整手显示）')
+ok(api.fmtVol(1450472, 'sz600519') === '1.45万手', 'fmtVol 小写前缀同样识别 A股')
+ok(api.fmtVol(1450472, 'BJ430047') === '1.45万手', 'fmtVol 北交所同样 ÷100')
+ok(api.fmtVol(4687681500, 'AAPL') === '46.88亿股', 'fmtVol 美股大量 → 亿股')
+ok(api.fmtVol(5000, 'TSLA') === '5000股', 'fmtVol 美股小量 → 股')
+ok(api.fmtVol(0, 'SH600519') === '0手', 'fmtVol 0 → 0手')
+ok(api.fmtVol(1450472, '') === '145.05万股', 'fmtVol 无 symbol 上下文 → 按股（保守不 ÷100）')
 const TS = new Date(2026, 9, 22, 8, 5, 9).getTime()   // 本地时区构造，确定性
 ok(api.fmtTime(TS) === '08:05:09', 'fmtTime 数字时间戳')
 ok(api.fmtTime(String(TS)) === '08:05:09', 'fmtTime 字符串数字时间戳（NewsTab 兼容路径）')
@@ -209,9 +218,12 @@ console.log('== makeIndexPoll（依赖全注入）==')
   st.clock = 81000   // >60s
   st.tick(); st.resolve({ list: [{ symbol: 'A' }], status: null }); await settle()
   ok(st.calls === 3, '休市间隔满 60s 恢复拉取')
-  st.clock = 81500   // 上次拉取 status=null（未知）→ 不节流，间隔仅 0.5s 也应拉取
+  st.clock = 81500   // 上次拉取 status=null（未知）→ 同样按休市节流（2026-12-15 审查 F11：
+  st.tick()          // 未知时满速空转只会加大风控面；旧行为"null 不节流"已废弃）
+  ok(st.calls === 3, 'status 未知（null）也节流：间隔 <60s 不拉取')
+  st.clock = 141500  // >60s → 恢复拉取
   st.tick(); st.resolve({ list: [{ symbol: 'A' }], status: null }); await settle()
-  ok(st.calls === 4, 'status 未知（null）不节流')
+  ok(st.calls === 4, 'status 未知间隔满 60s 恢复拉取')
   un()
 }
 

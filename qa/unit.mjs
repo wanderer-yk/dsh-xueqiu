@@ -546,5 +546,176 @@ console.log('== U6 RPC 分发与安全 ==')
   ok(JSON.stringify(r.data.list[0]).includes('"current":null'), 'sanitize 把 undefined 转为 null')
 }
 
+console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs 唯一保留项，2026-12-16 合并）==')
+{
+  // v1.22.8 回归（a-e）：本节自带 cmd 级 fakeShell（unit 的 scriptShell 按 URL 匹配，
+  // 此处需要按命令形态分流 + run 抛错语义，故保留原夹具）
+  const stockJson = (obj) => JSON.stringify(Object.assign({ error_code: 0, data: obj }))
+  const KLINE = stockJson({ column: ['timestamp', 'open', 'high', 'low', 'close', 'volume', 'amount', 'percent', 'chg', 'turnoverrate', 'pe', 'pb', 'market_capital'], item: [[1717000000000, 1, 2, 0.5, 1.5, 100, 200, 3, 0.5, 1, 10, 2, 1e10]] })
+  function defaultRespond(cmd) {
+    if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
+    if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
+    if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
+    if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
+    if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
+    return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+  }
+  function fakeShell(respond) {
+    return {
+      resolve: (s) => s,
+      run: async (spec) => { const out = respond(spec.command); if (out && out.__throw) throw new Error(out.__throw); return out },
+    }
+  }
+  function makeLocal({ files, shell } = {}) {
+    const plugin = loadPlugin()
+    const sh = shell || fakeShell(defaultRespond)
+    const toolSpecs = []
+    let handler = null
+    globalThis.harness = {
+      handle: (m, h) => { handler = h; return () => {} },
+      registerTool: (_ctx, spec) => { toolSpecs.push(spec); return () => {} },
+      defineTool: (s) => s,
+    }
+    const ctx = makeCtx({ files: files ? { ...files } : {}, shell: sh })
+    plugin.apply(ctx)
+    delete globalThis.harness
+    const call = (action, args) => handler({ action, args: args === undefined ? {} : args })
+    return { call, shell: sh, toolSpecs, ctx }
+  }
+  // a. actUiGet tab 白名单（非法值/废弃值回退 market，合法值保留）
+  {
+    const { call } = makeLocal({ files: { '.xueqiu-ui-state.json': JSON.stringify({ tab: 'market', open: true }) } })
+    await call('ui.set', { tab: '<script>' })
+    let r = await call('ui.get')
+    ok(r.ok === true && r.data.tab === 'market', 'a. ui.get tab=<script> 回退 market')
+    await call('ui.set', { tab: 'xxx' })
+    r = await call('ui.get')
+    ok(r.ok === true && r.data.tab === 'market', 'a. ui.get tab=xxx 回退 market')
+    await call('ui.set', { tab: 'hot' })
+    r = await call('ui.get')
+    ok(r.ok === true && r.data.tab === 'hot', 'a. 合法 tab=hot 保留')
+    const { call: c2 } = makeLocal({ files: { '.xueqiu-ui-state.json': JSON.stringify({ tab: 'watchlist', open: true }) } })
+    const r2 = await c2('ui.get')
+    ok(r2.ok === true && r2.data.tab === 'market', 'a. 老文件废弃 tab=watchlist 回退 market')
+  }
+  // b. curl 失败 stderr 脱敏
+  {
+    const SENTINEL = 'LEAK_SENTINEL_x9q7'
+    const sh = fakeShell(() => ({ exitCode: 2, stdout: { text: '' }, stderr: { text: 'curl: (2) ' + SENTINEL + ' details-of-command' } }))
+    const { call } = makeLocal({ shell: sh })
+    const r = await call('quote', { symbols: 'SH600519' })
+    ok(r.ok === false && /curl 失败 \(2\)/.test(r.error || ''), 'b. curl 失败 error 匹配 /curl 失败 (2)/')
+    ok(!(r.error || '').includes(SENTINEL), 'b. curl 失败 error 不含 stderr 哨兵')
+  }
+  // c. maybeAutoSync 空云结果推进 lastSyncAt 并落盘、不清空本地
+  {
+    const sh = fakeShell((cmd) => {
+      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
+      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    })
+    const before = Date.now()
+    const { call, ctx } = makeLocal({
+      files: {
+        '.xueqiu-watchlist.json': JSON.stringify({ symbols: ['SH600519'], lastSyncAt: 0 }),
+        '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't', savedAt: before - 1000 }),
+      },
+      shell: sh,
+    })
+    const r = await call('watchlist.get')
+    ok(r.ok === true && Array.isArray(r.data.symbols), 'c. 空云结果 watchlist.get 正常返回')
+    let saved = null
+    try { saved = JSON.parse(ctx.__files['.xueqiu-watchlist.json']) } catch (e) { /* 下方断言 */ }
+    ok(!!saved && Number(saved.lastSyncAt) >= before, 'c. 落盘文件含更新的 lastSyncAt')
+    ok(r.ok === true && r.data.symbols.length === 1 && r.data.symbols[0] === 'SH600519', 'c. 空云结果不清空本地列表')
+  }
+  // d. cloudWatchAdd/Delete 失败（抛错/错误体）不产生 unhandledRejection、本地操作仍成功
+  {
+    const sh = fakeShell((cmd) => {
+      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/stock/add.json') || cmd.includes('portfolio/stock/cancel.json')) return { __throw: 'boom portfolio write' }
+      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
+      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    })
+    let leaked = null
+    const onLeak = (e) => { leaked = e }
+    process.on('unhandledRejection', onLeak)
+    const { call } = makeLocal({
+      files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't' }) },
+      shell: sh,
+    })
+    try {
+      const r1 = await call('watchlist.add', { symbol: 'AAPL' })
+      ok(r1.ok === true && r1.data.symbols.includes('AAPL'), 'd. 云端 add 抛错时本地 add 仍成功')
+      const r2 = await call('watchlist.remove', { symbol: 'AAPL' })
+      ok(r2.ok === true && !r2.data.symbols.includes('AAPL'), 'd. 云端 delete 抛错时本地 remove 仍成功')
+      await new Promise((r) => setTimeout(r, 50))
+      ok(leaked === null, 'd. 抛错路径无 unhandledRejection')
+    } finally { process.off('unhandledRejection', onLeak) }
+  }
+  {
+    const sh = fakeShell((cmd) => {
+      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/stock/add.json') || cmd.includes('portfolio/stock/cancel.json')) return { exitCode: 0, stdout: { text: JSON.stringify({ error_code: 400016, error_description: 'cookie 过期' }) }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
+      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
+      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    })
+    let leaked = null
+    const onLeak = (e) => { leaked = e }
+    process.on('unhandledRejection', onLeak)
+    const { call } = makeLocal({
+      files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't' }) },
+      shell: sh,
+    })
+    try {
+      const r = await call('watchlist.add', { symbol: 'TSLA' })
+      ok(r.ok === true && r.data.symbols.includes('TSLA'), 'd. 云端 add 返回错误体时本地 add 仍成功')
+      await new Promise((r2) => setTimeout(r2, 50))
+      ok(leaked === null, 'd. 错误体路径无 unhandledRejection')
+    } finally { process.off('unhandledRejection', onLeak) }
+  }
+  // e. wrapToolSpec：spec.execute.call({}, undefined) 不抛且返回 JSON
+  {
+    const { toolSpecs } = makeLocal()
+    ok(toolSpecs.length === 6, 'e. 注册了 6 个 agent 工具')
+    for (const spec of toolSpecs) {
+      let passE = false, out = ''
+      try {
+        const r = await Promise.race([
+          spec.execute.call({}, undefined),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('挂起')), 8000)),
+        ])
+        passE = typeof r === 'string'
+        try { JSON.parse(r) } catch (e) { passE = false }
+        out = String(r).slice(0, 60)
+      } catch (e) { passE = false; out = (e && e.message) || String(e) }
+      ok(passE, 'e. ' + spec.name + '.execute.call({}, undefined) 不抛且返回 JSON', out)
+    }
+  }
+  // kline 周期白名单（原 vol-units §2 唯一保留项）：URL 实证透传/兜底
+  {
+    const calls = []
+    const sh = {
+      resolve: (s) => s,
+      run: async (spec) => { calls.push(spec.command); return { exitCode: 0, stdout: { text: defaultRespond(spec.command) && KLINE }, stderr: { text: '' } } },
+    }
+    const { call } = makeLocal({ shell: sh })
+    async function klineUrl(period, symbol) {
+      calls.length = 0
+      await call('kline', { symbol: symbol, period: period, count: 10 })
+      const u = (calls.find((c) => String(c).includes('/chart/kline')) || '')
+      const m = String(u).match(/period=([a-z0-9]+)/)
+      return m ? m[1] : '(未请求)'
+    }
+    ok((await klineUrl('week', 'SH600519')) === 'week', 'kline 合法周期 week 原样透传')
+    ok((await klineUrl('1h', 'SH600036')) === 'day', "模型手滑 '1h' → 兜底 day（上游静默空数据）")
+    ok((await klineUrl('decade', 'SZ000858')) === 'day', "垃圾周期 'decade' → 兜底 day")
+    ok((await klineUrl('DAY', 'SZ300750')) === 'day', '大写 DAY → day（白名单大小写敏感）')
+  }
+}
+
 console.log('\n' + (fail === 0 ? '✅' : '❌') + ` 单测: ${pass} passed, ${fail} failed`)
 process.exit(fail === 0 ? 0 : 1)

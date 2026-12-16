@@ -61,8 +61,6 @@ export const CSS_TEXT = '\n' +
       '.xq-idx-row{display:flex;align-items:baseline;gap:6px;}\n' +
       '.xq-idx-cur{font-size:14px;font-weight:700;}\n' +
       '.xq-idx-pct{font-size:11px;}\n' +
-      '.xq-up{color:var(--dsw-alias-state-error-primary);}\n' +
-      '.xq-down{color:var(--dsw-alias-state-success-primary);}\n' +
       '.xq-flat{color:var(--dsw-alias-label-secondary);}\n' +
       // 专业感三件套：①等宽数字 ②涨跌幅色块 ③价格闪烁
       '.xq-dock,.xq-badge,.xq-ticker{font-variant-numeric:tabular-nums;}\n' +

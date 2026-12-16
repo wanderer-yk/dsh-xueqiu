@@ -49,7 +49,8 @@ export function makeIndexPoll(deps) {
       st.data = list
       st.status = status
       st.at = now()
-      st.closed = status !== null && status !== undefined && status !== 5 && status !== 6
+      // status null/undefined（未知，如首轮被风控）也按休市节流：未知时满速空转只会加大风控面（2026-12-15 审查 F11）
+      st.closed = status !== 5 && status !== 6
       st.subs.forEach(function (fn) { try { fn(list, status) } catch (e) { /* 单个订阅者异常不殃及池 */ } })
     }).catch(function () { /* 静默：保留上次数据，下个 tick 重试 */ }).then(function () {
       st.inflight = null
