@@ -6,6 +6,17 @@
 ## 📋 更新日志
 
 
+- **1.28.0**（2026-12-16）
+  - 修复：K线工具卡片周期丸恒显"日K"——`kline` RPC 现回填白名单化后的真实周期（此前恒 `null`），非日K卡片显示正确。
+  - 稳定性：登录 Cookie 被判失效后进入 5 分钟降级记忆——冷却窗内请求直接走匿名通道，不再每个请求先烧一次登录态（上游请求量减半，降低风控面）；粘贴新 Cookie 登录即重置。配套：`ensureCookie(force)` 不再搭在途播种拿回旧 cookie、并发 force 防双播、冷却窗路径纳入闸外预播种（消除最坏 ~45s 撞穿 30s 看门狗的假超时）。
+  - 稳定性：fetch 失败后 curl 兜底改传"剩余预算"（不再 12s+15s 串行撞穿 25s 客户端预算）；非幂等 POST 不做 fetch→shell 二次重放（防重复写）。
+  - 体验：工具卡片 K线图改静态快照（不再每卡 20s 轮询）——此前多卡片长会话的上游请求随卡片数线性增长；详情页图表轮询行为不变。
+  - 体验：自选行价格闪烁在动画播完后清除——同向第二次变价动画不再丢失。
+  - 健壮性：行情流 status 未知（首轮被风控）时按休市 60s 节流（旧行为满速空转）；登录凭证 chmod 收紧失败、雪球未知错误码均有 debug 留痕（不再静默）。
+  - a11y：徽章可键盘开合（role=button + Enter/Space）、错误条读屏可感知（role=alert）、排序表头键盘可操作。
+  - 工程：全面精简——三路复审落地，手写源净删 ~250 行（死代码/重复夹具四合一/单一出处 util 工具/真 ESM 链接哨兵）；全量离线套件真实睡眠压为假时钟（79s→45s）；`qa/run-all.mjs` 单一入口替代 13 连 `&&` 与 CI 手抄列表；`npm run check` 消除 FAST 双跑。
+  - CI：host 产物打包由正则拼接迁移至 esbuild（消除拼接路径已实证的 TDZ/注释吞字段事故类）；修复 pnpm v11 构建脚本拦截、Windows 编码等四层 CI 问题；windows 匿名 live 步骤降级为不挡灯观测（出口 IP 恒被拦截，定时红恢复"红=真信号"语义）；新增播种哨兵（连续 ≥5 天无可用播种路径自动开 issue）。
+  - 文档：更新日志拆出 `CHANGELOG.md`（双语 README 只留指针）；7×24 快讯声明**维护降级**（上游要求登录且 Cookie 约 3 天过期——可用即用、失效明确提示、除安全修复外不再投入专项维护）。
 - **1.27.0**（2026-12-15）
   - 测试：**浏览器 E2E 体系换血**——从 bash+agent-browser 迁移到 Playwright Test（`e2e/` 目录）：webServer 托管合成引导实例（`start-dsh.mjs`）、setup project + storageState 鉴权、pageerror 崩塌检测、选择器单一真源（`sel` 表）、结构化错误码环境豁免（`[login_required]`/`[waf]` 等）。17 项 pass 断言全量迁移并进 CI 门禁（`e2e-playwright` job，全套件 ~1-2.5 分钟）；旧 `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser 依赖退役。架构与踩坑见 `docs/E2E-PLAYWRIGHT.md`。
   - 插件：UI 六处埋 `data-testid` 测试锚点（badge/hd/grip/dock/tab/hot-row）——测试选择器与样式类解耦，对运行时行为无影响。
@@ -218,6 +229,18 @@
 
 ## Changelog (English)
 
+
+- **1.28.0** (2026-12-16)
+  - Fixed: K-line tool cards always showed "日K" as the period pill — the `kline` RPC now returns the whitelisted period (previously always `null`), so non-daily cards display correctly.
+  - Stability: 5-minute downgrade memory after the login cookie is rejected (400016) — requests in the cooldown window go straight to the anonymous channel instead of burning the login cookie every call (half the upstream requests, lower risk profile); pasting a fresh cookie resets it. Related: `ensureCookie(force)` no longer piggybacks on in-flight seeding (returning the just-invalidated cookie), concurrent force calls no longer double-seed, and the cooldown path is now covered by the out-of-gate pre-seed (removing a worst-case ~45s gate-watchdog overrun).
+  - Stability: on fetch failure the curl fallback now receives the remaining time budget (no more 12s+15s serial blowing through the 25s client budget); non-idempotent POSTs are no longer replayed via shell (prevents duplicate writes).
+  - UX: K-line tool cards are now static snapshots (no per-card 20s polling) — upstream requests used to grow linearly with the number of cards in a long session; the detail-page chart polls as before.
+  - UX: price-flash clears after the animation finishes — a second same-direction price change now re-flashes.
+  - Robustness: unknown market status (first fetch blocked) now throttles to the closed-market 60s cadence (previously full rate); chmod tightening failures and unknown Xueqiu error codes are now logged to the debug ring instead of being silent.
+  - a11y: badge is keyboard-operable (role=button + Enter/Space), the error bar is screen-reader announced (role=alert), sort headers are keyboard-accessible.
+  - Engineering: full slim-down — a three-way review landed ~250 net-removed lines in hand-written sources (dead code, four duplicated fixtures unified, single-source utils, real-ESM link sentinels); offline suite real sleeps replaced with fake clocks (79s→45s); `qa/run-all.mjs` single entry replaces the 13-way `&&` chains and hand-copied CI lists; `npm run check` no longer double-runs the FAST suite.
+  - CI: host bundle migrated from regex splicing to esbuild (eliminates the TDZ/comment-eating incident class proven on the splicing path); fixed four layers of CI issues (pnpm v11 build-script blocking, Windows encoding, etc.); the windows anonymous live step is downgraded to non-blocking observation (GitHub egress IPs are always blocked — daily reds regain "red = real signal" semantics); added a seeding sentinel (auto-opens an issue after ≥5 consecutive days without a usable seeding path).
+  - Docs: the changelog moved to `CHANGELOG.md` (both READMEs keep pointers); 7×24 news declared **maintenance mode** (upstream requires login and the cookie expires in ~3 days — use it if it works, failures are clearly surfaced, no dedicated fixes beyond security patches).
 
 - **1.27.0** (2026-12-15)
   - Testing: **browser E2E rebuild** — migrated from bash+agent-browser to Playwright Test (`e2e/`): webServer-managed synthetic instance (`start-dsh.mjs`), setup project + storageState auth, pageerror crash detection, a single source of truth for selectors (`sel` table), and structured-error environment exemptions (`[login_required]`/`[waf]` etc.). All 17 passing assertions migrated and now gating CI (`e2e-playwright` job, full suite ~1-2.5 min); the old `browser-interact.sh`/`e2e-ci-boot.sh`/agent-browser dependency retired. Architecture and pitfalls: `docs/E2E-PLAYWRIGHT.md`.
