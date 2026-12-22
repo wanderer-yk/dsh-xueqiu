@@ -34,7 +34,7 @@ jobs:
         # prerelease（rc/alpha），裸包名可能被按范围 * 解析——* 不匹配 prerelease，
         # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
         # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
-        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm@10
+        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
       - name: Install dependencies
         # gen-static.py 的 host 产物改由 esbuild 打包（2026-12-15），drift 校验依赖 devDependencies
         run: pnpm install --frozen-lockfile
@@ -149,7 +149,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.1 pnpm@10
+        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install Chromium (headed build, headless via new headless mode)

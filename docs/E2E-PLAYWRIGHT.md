@@ -50,6 +50,12 @@ E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs
    `agent/inbox/spliced` 会被拒、`user/message` 需 source/role/id、
    `assistant/message` 需 message.source/usage + surfaceOp、`turn/end` 需
    reason）。dsh 升级后先看报错里的 "vX-to-vY refuses" 再对齐真实会话记录格式。
+8. **auth cookie 名按实例随机派生**（`dsh-auth-<per-instance>`，rc.4 实证 2026-12-22）：
+   任何遗留的 `e2e/.auth/storage-state.json`（上次运行/别的实例）都必然失配，而
+   auth.setup 有"文件存在即跳过"短路——症状是所有测试卡在 "Connect to this Host"
+   配对屏（CI 检出干净故从未暴露，本地 12-15 旧文件实害）。已修：start-dsh.mjs
+   启动全新实例时无条件 unlink 该文件。若把 auth 文件挪位，start-dsh 与 auth.setup
+   两处路径要同步改。
 
 ## 待办（按优先级）
 

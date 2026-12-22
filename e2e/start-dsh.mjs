@@ -10,7 +10,7 @@
 // 产物：把带 token 的启动 URL 写到 .e2e/dsh-web-<port>.url（单次消费语义——
 // 唯一一次消费留给 auth.setup.mjs 的浏览器导航，对齐 file-review 的 launch-url 机制）。
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,10 +18,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number.parseInt(process.argv[2] ?? '3080', 10)
 const dshBin = process.env.DSH_BIN ?? 'dsh'
 
+// 本脚本被调用 = 即将启动全新实例。auth cookie 名按实例随机派生，任何遗留的
+// storageState（上次运行/别的实例）都必然失配——auth.setup 的 existsSync 短路会
+// 拿旧 cookie 撞 Connect 屏。这里删掉，让 auth.setup 走正常 token 消费路径。
+// （2026-12-22 rc.4 验证时暴露：本地 12-15 的旧 auth 文件让 e2e 全线卡 Connect 屏。）
+try { unlinkSync(path.join(root, 'e2e', '.auth', 'storage-state.json')) } catch {}
+
 // 版本哨兵（fail-loud，2026-12-15）：CI/本地钉的 dsh 版本与 e2e lane 绑定——宿主升级后
 // 合成引导/会话格式/token 流可能静默失效而非报错（历史上 rc.2 改鉴权语义曾整 lane 假绿）。
 // 预期版本可用 DSH_EXPECTED_VERSION 覆盖；升 dsh 版本时同步改 check.yml 的安装行 + 此处。
-const DSH_EXPECTED_VERSION = process.env.DSH_EXPECTED_VERSION ?? '0.3.0-rc.1'
+const DSH_EXPECTED_VERSION = process.env.DSH_EXPECTED_VERSION ?? '0.3.0-rc.4'
 try {
   const v = spawnSync(dshBin, ['--version'], { encoding: 'utf8' })
   const actual = String((v.stdout || '') + (v.stderr || '')).trim()
