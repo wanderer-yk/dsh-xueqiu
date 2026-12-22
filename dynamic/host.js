@@ -236,7 +236,9 @@ function pickQuote(q) {
     low52w: nz(q.low52w),
     limit_up: nz(q.limit_up),
     limit_down: nz(q.limit_down),
-    status: nz(q.status)
+    status: nz(q.status),
+    timestamp: nz(q.timestamp)
+    // 上游行情感知时刻（毫秒时间戳）：数据时间标注 + 模型判新鲜度用（2026-12-22）
   };
 }
 function mapKline(data) {

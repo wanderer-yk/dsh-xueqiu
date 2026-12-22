@@ -7,7 +7,7 @@
 
 import { CSS_TEXT } from './css.js'
 import { call } from './transport.js'
-import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision, klineBeginFor, mergeNewsPage, INDEX_SYMBOLS, INDEX_SET, splitQuotes, PERIOD_LABELS, badgeDimmed, BADGE_DIM_IDLE_MS } from './pure.js'
+import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision, klineBeginFor, mergeNewsPage, INDEX_SYMBOLS, INDEX_SET, splitQuotes, PERIOD_LABELS, badgeDimmed, BADGE_DIM_IDLE_MS, maxQuoteTime } from './pure.js'
 import { makeIndexPoll } from './poll.js'
 import { makeUiStore } from './ui-store.js'
 import { xqParseResult } from './parse.js'
@@ -1432,6 +1432,7 @@ export default {
       const [idx, setIdx] = React.useState([])
       const [top, setTop] = React.useState([])
       const [mOpen, setMOpen] = React.useState(true)
+      const [dataTime, setDataTime] = React.useState(null)
       const [, force] = React.useState(0)
 
       React.useEffect(function () {
@@ -1457,6 +1458,7 @@ export default {
           setIdx(idxRows)
           setTop(ordered)
           setMOpen(status === 5 || status === 6)
+          setDataTime(maxQuoteTime(idxRows))   // 头部标指数最新时刻（quote 自带 timestamp，A 股口径）
         })
         const off = ui.subscribe(function () { force(function (x) { return x + 1 }) })
         return function () {
@@ -1616,14 +1618,14 @@ export default {
       const effW = (ui.badgeW !== null && ui.badgeW !== undefined) ? ui.badgeW : 320
       // 区域模式：前 12 只全部平铺（换行）；单行模式：轮动页（页码指示）
       function wItem(q) {
-        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
+        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') + (typeof q.timestamp === 'number' && isFinite(q.timestamp) ? '  · ' + fmtTime(q.timestamp) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol) + ' '),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
       }
       // 指数区：4 指数两列（上证 深证 创业 科创50），有自选时作为区域头部，无自选时即主体
       function idxRow(q) {
-        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
+        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (typeof q.timestamp === 'number' && isFinite(q.timestamp) ? '  · ' + fmtTime(q.timestamp) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol)),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
@@ -1664,6 +1666,10 @@ export default {
         el('div', { key: 'hd', className: 'xq-badge-hd', 'data-testid': 'xq-badge-hd' }, [
           el('span', { key: 'logo' }, [el('b', { key: 'b' }, '雪球'), 'mini']),
           el('span', { key: 'st', className: 'xq-status' + (aSession() === '盘中' ? ' xq-live' : ''), title: sessionsText() }, (function () { var s = aSession(); return s === '盘中' ? '● 盘中' : (s || (mOpen ? '● 盘中' : '休市')) })()),
+          dataTime ? el('span', {
+            key: 'dt', className: 'xq-datatime', 'data-testid': 'xq-datatime',
+            title: '指数行情时刻（quote 自带 timestamp，按本机时区显示）'
+          }, fmtTime(dataTime)) : null,
           el('span', { key: 'sp', className: 'xq-spacer' }),
           el('span', { key: 'ct', className: 'xq-caret' }, ui.open ? '▾' : '▴')
         ]),

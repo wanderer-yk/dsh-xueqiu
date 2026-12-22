@@ -13,8 +13,8 @@ function ok(cond, name, detail) {
 }
 
 const api = { ...pure, makeIndexPoll, makeUiStore }
-const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore,badgeDimmed'.split(',')
-ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 25 个函数')
+const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore,badgeDimmed,maxQuoteTime'.split(',')
+ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 26 个函数')
 // 真 ESM 链接哨兵（2026-12-16 复审）：gen-static 的拼接产物共享作用域，会掩盖
 // "plugin.js import 了 pure.js 未 export 的符号"这类链接错误（INDEX_SET 曾中招）——
 // 两条断言分别在真 ESM 下把 pure.js 与整条 client 依赖链各链接一遍
@@ -32,6 +32,12 @@ ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: true, sinceLeave
 ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false }, IDLE) === false, 'sinceLeaveAt 缺失（从未离开）→ 不淡出')
 ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false, sinceLeaveAt: NaN }, IDLE) === false, 'sinceLeaveAt 非数 → 不淡出')
 ok(pure.badgeDimmed(null, IDLE) === false, '空状态 → 不淡出（防御）')
+
+console.log('== 行情数据时间（maxQuoteTime，2026-12-22）==')
+ok(pure.maxQuoteTime([{ timestamp: 100 }, { timestamp: 300 }, { timestamp: 200 }]) === 300, '取最大 time')
+ok(pure.maxQuoteTime([{ symbol: 'SH000001' }, { timestamp: NaN }]) === null, '缺 time/NaN → null')
+ok(pure.maxQuoteTime([]) === null && pure.maxQuoteTime(null) === null && pure.maxQuoteTime('x') === null, '空/非数组 → null')
+ok(pure.maxQuoteTime([{ timestamp: -5 }]) === -5, '负毫秒（异常数据）原样返回，不做二次加工')
 
 console.log('== 格式化 ==')
 ok(api.pad2(3) === '03' && api.pad2(12) === '12' && api.pad2(0) === '00', 'pad2 补零')

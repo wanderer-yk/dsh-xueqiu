@@ -180,6 +180,21 @@ export function splitQuotes(list) {
   return { idxRows: idxRows, bySym: bySym }
 }
 
+// ---- 行情数据时间标注（2026-12-22）----
+// 徽章头部标指数（quote 自带 timestamp 毫秒时间戳）的最新时刻，代表 A 股口径；个股时刻
+// 放各自行悬浮提示。同一绝对时刻按查看者本地时区显示，语义无歧义。
+// 行情流内最大上游时间戳（毫秒）；无任何带 timestamp 的行（旧缓存/上游缺字段）返回 null，调用方隐藏。
+export function maxQuoteTime(list) {
+  if (!Array.isArray(list)) return null
+  let t = null
+  for (let i = 0; i < list.length; i++) {
+    const q = list[i]
+    if (!q || typeof q.timestamp !== 'number' || !isFinite(q.timestamp)) continue
+    if (t === null || q.timestamp > t) t = q.timestamp
+  }
+  return t
+}
+
 // K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
 // 原本走 lb[p]||p fallback，统一后行为等价——'1m' 不在其 ps 列表中永不命中）
 export const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }

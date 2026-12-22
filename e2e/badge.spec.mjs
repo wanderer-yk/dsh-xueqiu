@@ -263,3 +263,17 @@ test('沉浸式：空闲淡出 + 悬停恢复 + 拖拽/键盘持有不淡出', a
   await badge.blur()
   await expect(dim).toBeAttached({ timeout: 15_000 })
 })
+
+// ---- 数据时间标注（2026-12-22）：头部显示指数 quote 自带 time（本机时区 hh:mm:ss），个股 title 追加各自时刻 ----
+test('数据时间：头部时刻元素 + 个股悬浮提示含各自行情时间', async ({ page }) => {
+  const dt = page.locator('[data-testid=xq-datatime]')
+  // live 上游 quote 自带 time；元素出现后内容必须是 hh:mm:ss 格式
+  await expect(dt).toBeVisible({ timeout: 30_000 })
+  await expect(dt).toHaveText(/^\d{2}:\d{2}:\d{2}$/)
+
+  // 个股行 title 追加 ' · hh:mm:ss'（同一绝对时刻按本机时区）
+  const item = page.locator('[data-testid=xq-wgrid-item]').first()
+  await expect(item).toBeVisible({ timeout: 30_000 })
+  const title = await item.getAttribute('title')
+  expect(title).toMatch(/· \d{2}:\d{2}:\d{2}$/)
+})

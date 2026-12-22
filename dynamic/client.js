@@ -37,6 +37,7 @@ const CSS_TEXT = '\n' +
       '@media (prefers-reduced-motion: reduce){.xq-badge{transition:none;}}\n' +
       '.xq-badge:active{cursor:grabbing;}\n' +
       '.xq-badge b{color:var(--dsw-alias-brand-primary);}\n' +
+      '.xq-datatime{color:var(--dsw-alias-label-secondary);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;}\n' +
       '.xq-badge-val{font-weight:700;}\n' +
       '.xq-badge-hint{color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-logo{font-weight:700;font-size:14px;letter-spacing:.5px;white-space:nowrap;}\n' +
@@ -413,6 +414,21 @@ function splitQuotes(list) {
     else bySym[q.symbol] = q
   }
   return { idxRows: idxRows, bySym: bySym }
+}
+
+// ---- 行情数据时间标注（2026-12-22）----
+// 徽章头部标指数（quote 自带 timestamp 毫秒时间戳）的最新时刻，代表 A 股口径；个股时刻
+// 放各自行悬浮提示。同一绝对时刻按查看者本地时区显示，语义无歧义。
+// 行情流内最大上游时间戳（毫秒）；无任何带 timestamp 的行（旧缓存/上游缺字段）返回 null，调用方隐藏。
+function maxQuoteTime(list) {
+  if (!Array.isArray(list)) return null
+  let t = null
+  for (let i = 0; i < list.length; i++) {
+    const q = list[i]
+    if (!q || typeof q.timestamp !== 'number' || !isFinite(q.timestamp)) continue
+    if (t === null || q.timestamp > t) t = q.timestamp
+  }
+  return t
 }
 
 // K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
@@ -2121,6 +2137,7 @@ return {
       const [idx, setIdx] = React.useState([])
       const [top, setTop] = React.useState([])
       const [mOpen, setMOpen] = React.useState(true)
+      const [dataTime, setDataTime] = React.useState(null)
       const [, force] = React.useState(0)
 
       React.useEffect(function () {
@@ -2146,6 +2163,7 @@ return {
           setIdx(idxRows)
           setTop(ordered)
           setMOpen(status === 5 || status === 6)
+          setDataTime(maxQuoteTime(idxRows))   // 头部标指数最新时刻（quote 自带 timestamp，A 股口径）
         })
         const off = ui.subscribe(function () { force(function (x) { return x + 1 }) })
         return function () {
@@ -2305,14 +2323,14 @@ return {
       const effW = (ui.badgeW !== null && ui.badgeW !== undefined) ? ui.badgeW : 320
       // 区域模式：前 12 只全部平铺（换行）；单行模式：轮动页（页码指示）
       function wItem(q) {
-        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') }, [
+        return el('span', { key: 'w-' + q.symbol, className: 'xq-witem', 'data-testid': 'xq-wgrid-item', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (q.percent !== undefined ? '  ' + fmtPct(q.percent) : '') + (typeof q.timestamp === 'number' && isFinite(q.timestamp) ? '  · ' + fmtTime(q.timestamp) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol) + ' '),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
       }
       // 指数区：4 指数两列（上证 深证 创业 科创50），有自选时作为区域头部，无自选时即主体
       function idxRow(q) {
-        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) }, [
+        return el('span', { key: 'ix-' + q.symbol, className: 'xq-idxrow', 'data-testid': 'xq-idxrow', title: (q.name || q.symbol) + ' ' + fmt(q.current) + (typeof q.timestamp === 'number' && isFinite(q.timestamp) ? '  · ' + fmtTime(q.timestamp) : '') }, [
           el('span', { key: 'n', className: 'xq-badge-hint' }, (q.name || q.symbol)),
           el('span', { key: 'p', className: 'xq-badge-val ' + colorOf(q.percent) }, fmtPct(q.percent))
         ])
@@ -2353,6 +2371,10 @@ return {
         el('div', { key: 'hd', className: 'xq-badge-hd', 'data-testid': 'xq-badge-hd' }, [
           el('span', { key: 'logo' }, [el('b', { key: 'b' }, '雪球'), 'mini']),
           el('span', { key: 'st', className: 'xq-status' + (aSession() === '盘中' ? ' xq-live' : ''), title: sessionsText() }, (function () { var s = aSession(); return s === '盘中' ? '● 盘中' : (s || (mOpen ? '● 盘中' : '休市')) })()),
+          dataTime ? el('span', {
+            key: 'dt', className: 'xq-datatime', 'data-testid': 'xq-datatime',
+            title: '指数行情时刻（quote 自带 timestamp，按本机时区显示）'
+          }, fmtTime(dataTime)) : null,
           el('span', { key: 'sp', className: 'xq-spacer' }),
           el('span', { key: 'ct', className: 'xq-caret' }, ui.open ? '▾' : '▴')
         ]),

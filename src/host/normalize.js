@@ -15,7 +15,8 @@ export function pickQuote(q) {
     volume_ratio: nz(q.volume_ratio), amplitude: nz(q.amplitude), current_year_percent: nz(q.current_year_percent),
     pe_ttm: nz(q.pe_ttm), pe_lyr: nz(q.pe_lyr), pe_forecast: nz(q.pe_forecast), pb: nz(q.pb), eps: nz(q.eps),
     dividend_yield: nz(q.dividend_yield), high52w: nz(q.high52w), low52w: nz(q.low52w),
-    limit_up: nz(q.limit_up), limit_down: nz(q.limit_down), status: nz(q.status)
+    limit_up: nz(q.limit_up), limit_down: nz(q.limit_down), status: nz(q.status),
+    timestamp: nz(q.timestamp)   // 上游行情感知时刻（毫秒时间戳）：数据时间标注 + 模型判新鲜度用（2026-12-22）
   }
 }
 

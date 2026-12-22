@@ -35,6 +35,7 @@ export const CSS_TEXT = '\n' +
       '@media (prefers-reduced-motion: reduce){.xq-badge{transition:none;}}\n' +
       '.xq-badge:active{cursor:grabbing;}\n' +
       '.xq-badge b{color:var(--dsw-alias-brand-primary);}\n' +
+      '.xq-datatime{color:var(--dsw-alias-label-secondary);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;}\n' +
       '.xq-badge-val{font-weight:700;}\n' +
       '.xq-badge-hint{color:var(--dsw-alias-label-secondary);}\n' +
       '.xq-logo{font-weight:700;font-size:14px;letter-spacing:.5px;white-space:nowrap;}\n' +
