@@ -1523,7 +1523,13 @@ export default {
       }
       React.useEffect(function () {
         immIdleStart()   // 挂载即起算：打开页面没碰徽章 10s 后淡出（淡出态 hover 即醒）
-        function onVis() { if (!document.hidden) immIdleStart() }   // 回前台重起算，避免挂后台期间积攒的计时立即触发
+        function onVis() {
+          if (document.hidden) return
+          // 回前台时浏览器不会为"停留原地"的指针补发 pointerenter——用 :hover 实测
+          // 悬停态同步 held 标记，避免指针明明在徽章上却被起算计时淡出
+          try { imm.current.hovered = !!(badgeRef.current && badgeRef.current.matches(':hover')) } catch (e) { /* ignore */ }
+          immIdleStart()
+        }
         document.addEventListener('visibilitychange', onVis)
         return function () {
           document.removeEventListener('visibilitychange', onVis)
