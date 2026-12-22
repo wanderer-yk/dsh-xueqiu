@@ -7,6 +7,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/wanderer-yk/dsh-xueqiu?style=flat-square)](https://github.com/wanderer-yk/dsh-xueqiu/stargazers)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](./LICENSE)
 [![dsh-plugin](https://img.shields.io/badge/dsh--plugin-xueqiu-1DA1F2?style=flat-square)](#-安装)
+[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 中文 | [English](./README.en.md)
 
@@ -78,6 +79,9 @@
 ## 📦 安装
 
 ### 方式一：标准 bundle 插件（推荐）
+
+> **适配内核**：dsh 0.3.0-rc.1+（CI 按此版本跑 static-smoke / Playwright E2E / live 全链路验证）。
+> 本插件已收录于 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 目录，装了 dshmarket 等市场类插件的也可在市场内搜索 `dsh-xueqiu` 安装。
 
 ```bash
 # npm 包

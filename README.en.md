@@ -7,6 +7,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/wanderer-yk/dsh-xueqiu?style=flat-square)](https://github.com/wanderer-yk/dsh-xueqiu/stargazers)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](./LICENSE)
 [![dsh-plugin](https://img.shields.io/badge/dsh--plugin-xueqiu-1DA1F2?style=flat-square)](#install)
+[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
 [中文](./README.md)
 
@@ -65,6 +66,9 @@ Quotes, candlesticks, minute charts, hot lists, search and trending KOLs come fr
 ## Install
 
 ### Option 1: Standard bundle plugin (recommended)
+
+> **Host compatibility**: dsh 0.3.0-rc.1+ (CI verifies static-smoke / Playwright E2E / live against this version).
+> Listed in the [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) directory — market-style plugins (e.g. dshmarket) can also install it by searching `dsh-xueqiu`.
 
 ```bash
 # from npm
