@@ -53,7 +53,9 @@ const CSS_TEXT = '\n' +
       '.xq-dock-body{height:52vh;max-height:80vh;overflow-y:auto;padding:8px 12px 10px;}\n' +
       '.xq-dock-resize{display:flex;align-items:center;justify-content:center;height:12px;cursor:ns-resize;user-select:none;border-top:1px solid var(--dsw-alias-border-l1);}\n' +
       '.xq-dock-resize span{display:block;width:36px;height:3px;border-radius:2px;background:var(--dsw-alias-border-l2);}\n' +
-      '.xq-badge{position:fixed;right:16px;bottom:64px;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px 12px;border-radius:14px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-primary);cursor:grab;user-select:none;pointer-events:auto;z-index:1200;}\n' +
+      '.xq-badge{position:fixed;right:16px;bottom:64px;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px 12px;border-radius:14px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:11.5px;line-height:1.4;color:var(--dsw-alias-label-primary);cursor:grab;user-select:none;pointer-events:auto;z-index:1200;transition:opacity .45s ease;}\n' +
+      '.xq-badge.xq-dim{opacity:.18;}\n' +
+      '@media (prefers-reduced-motion: reduce){.xq-badge{transition:none;}}\n' +
       '.xq-badge:active{cursor:grabbing;}\n' +
       '.xq-badge b{color:var(--dsw-alias-brand-primary);}\n' +
       '.xq-badge-val{font-weight:700;}\n' +
@@ -437,6 +439,18 @@ function splitQuotes(list) {
 // K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
 // 原本走 lb[p]||p fallback，统一后行为等价——'1m' 不在其 ps 列表中永不命中）
 const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }
+
+// ---- 徽章沉浸式淡出（2026-12-22，参照 dsh-stock-bar"空闲淡出/悬停恢复"）----
+// 空闲阈值：指针离开（且无焦点/拖拽）持续此时长后进入淡出态；hover/焦点/拖拽任一持有即唤醒
+const BADGE_DIM_IDLE_MS = 10000
+
+// 纯决策：给定交互状态与当前时刻，返回徽章是否应处于淡出态。
+// sinceLeaveAt 为"最近一次失去交互持有"的时刻；undefined/非数（从未离开过）永不淡出。
+function badgeDimmed(s, nowMs) {
+  if (!s || s.hovered || s.focused || s.dragging) return false
+  if (typeof s.sinceLeaveAt !== 'number' || !isFinite(s.sinceLeaveAt)) return false
+  return nowMs - s.sinceLeaveAt >= BADGE_DIM_IDLE_MS
+}
 
 // qa 兼容的共享行情轮询层工厂（原 makeIndexPoll：面板/徽章/指数条三组件合一）。
 // P3（2026-12-11）扩展：
@@ -2194,10 +2208,44 @@ exports.default = {
         }
       }, [])
 
+      // ---- 沉浸式淡出（2026-12-22，参照 dsh-stock-bar"空闲淡出/悬停恢复"）----
+      // 决策纯函数在 pure.js（badgeDimmed，qa/client-pure.mjs 直测）；组件只管事件接线：
+      // hover/键盘焦点/拖拽任一持有即唤醒；指针离开或回前台起算 BADGE_DIM_IDLE_MS 后淡出。
+      // 淡出态保留 pointer-events（hover 即醒）与 title（悬浮提示仍可读）。
+      const [dimmed, setDimmed] = React.useState(false)
+      const imm = React.useRef({ hovered: false, focused: false, dragging: false, sinceLeaveAt: 0, timer: null })
+      function immWake() {
+        const s = imm.current
+        if (s.timer) { clearTimeout(s.timer); s.timer = null }
+        setDimmed(false)
+      }
+      function immIdleStart() {
+        const s = imm.current
+        if (s.hovered || s.focused || s.dragging) return
+        if (s.timer) clearTimeout(s.timer)
+        s.sinceLeaveAt = Date.now()
+        s.timer = setTimeout(function () { s.timer = null; setDimmed(badgeDimmed(s, Date.now())) }, BADGE_DIM_IDLE_MS)
+      }
+      function immSet(k, v) {
+        imm.current[k] = v
+        if (v) immWake()
+        else immIdleStart()
+      }
+      React.useEffect(function () {
+        immIdleStart()   // 挂载即起算：打开页面没碰徽章 10s 后淡出（淡出态 hover 即醒）
+        function onVis() { if (!document.hidden) immIdleStart() }   // 回前台重起算，避免挂后台期间积攒的计时立即触发
+        document.addEventListener('visibilitychange', onVis)
+        return function () {
+          document.removeEventListener('visibilitychange', onVis)
+          if (imm.current.timer) clearTimeout(imm.current.timer)
+        }
+      }, [])
+
       function onDown(e) {
         if (e.pointerType === 'mouse' && e.button !== 0) return
         badgeDrag = { x: e.clientX, y: e.clientY }
         badgeMoved = false
+        immSet('dragging', true)   // 拖拽持有期间不淡出
         try { e.currentTarget.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
       }
       function onMove(e) {
@@ -2225,6 +2273,7 @@ exports.default = {
         const pos = badgeDrag ? badgeDrag.pos : null
         badgeDrag = null
         badgeMoved = false
+        immSet('dragging', false)   // 松手重起空闲计时（指针仍在元素上时 hovered 分支会拦住，不会误淡）
         try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId) } catch (err) { /* ignore */ }
         if (!moved) {
           ui.set({ open: !ui.open })
@@ -2295,7 +2344,7 @@ exports.default = {
 
       const badgeEl = el('div', {
         ref: badgeRef,
-        className: 'xq-badge', 'data-testid': 'xq-badge',
+        className: 'xq-badge' + (dimmed ? ' xq-dim' : ''), 'data-testid': 'xq-badge',
         style: style,
         title: '点击开合行情面板 · 拖动调整位置 · 右下角 ⤡ 调宽度（双击复位）',
         role: 'button', tabIndex: 0, 'aria-label': '行情区域：点击或按回车开合面板',
@@ -2309,7 +2358,12 @@ exports.default = {
         },
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp,
         // 触屏被系统手势抢占时只清理复位：误走 onUp 的 !moved 分支会 toggle 面板开合
-        onPointerCancel: function () { badgeDrag = null; badgeMoved = false }
+        onPointerCancel: function () { badgeDrag = null; badgeMoved = false; immSet('dragging', false) },
+        // 沉浸式：指针/键盘焦点持有即唤醒，离开起算空闲（纯决策见 pure.js badgeDimmed）
+        onPointerEnter: function () { immSet('hovered', true) },
+        onPointerLeave: function () { immSet('hovered', false) },
+        onFocus: function () { immSet('focused', true) },   // 键盘 Tab 聚焦时保持醒目（a11y：不淡出可聚焦元素）
+        onBlur: function () { immSet('focused', false) }
       }, [
         el('div', { key: 'hd', className: 'xq-badge-hd', 'data-testid': 'xq-badge-hd' }, [
           el('span', { key: 'logo' }, [el('b', { key: 'b' }, '雪球'), 'mini']),

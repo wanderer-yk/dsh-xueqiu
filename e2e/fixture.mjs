@@ -44,6 +44,7 @@ export const test = base.extend({
 // 兼容回退：旧 dsh 版本上插件产物未重新生成时可用样式类（按需切换）
 export const sel = {
   badge: '[data-testid=xq-badge]',
+  badgeDim: '[data-testid=xq-badge].xq-dim',
   badgeHd: '[data-testid=xq-badge-hd]',
   badgeGrip: '[data-testid=xq-badge-grip]',
   dock: '[data-testid=xq-dock]',

@@ -239,3 +239,27 @@ test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page 
     }, { timeout: 30_000 })
     .toBe(true)
 })
+
+// ---- 沉浸式淡出（2026-12-22）：指针离开满 BADGE_DIM_IDLE_MS(pure.js, 10s) 后淡出，hover 即醒 ----
+test('沉浸式：空闲淡出 + 悬停恢复 + 拖拽/键盘持有不淡出', async ({ page }) => {
+  const badge = page.locator(sel.badge)
+  const dim = page.locator(sel.badgeDim)
+
+  // 挂载即起算：不碰徽章 → 10s 阈值后进入淡出态（类切换发生在阈值后一拍内）
+  await expect(badge).toBeVisible()
+  await expect(dim).toBeAttached({ timeout: 15_000 })
+
+  // hover 即醒：类被摘除
+  await badge.hover()
+  await expect(dim).toHaveCount(0)
+
+  // 键盘焦点持有：鼠标已离开，Tab 聚焦后跨过整个阈值周期仍不淡出（a11y：不淡出可聚焦元素）
+  await page.mouse.move(5, 5)   // 指针离开徽章
+  await badge.focus()
+  await page.waitForTimeout(11_500)   // 跨过 BADGE_DIM_IDLE_MS(10s) + 过渡
+  await expect(dim).toHaveCount(0)
+
+  // 失焦后恢复空闲计时：再过一个阈值周期进入淡出态
+  await badge.blur()
+  await expect(dim).toBeAttached({ timeout: 15_000 })
+})

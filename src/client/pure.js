@@ -183,3 +183,15 @@ export function splitQuotes(list) {
 // K线周期 → 中文标签（并集表含 '1m'：KlineCard 用；DetailView 周期丸不含 '1m'，
 // 原本走 lb[p]||p fallback，统一后行为等价——'1m' 不在其 ps 列表中永不命中）
 export const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30分', '60m': '60分', day: '日K', week: '周K', month: '月K' }
+
+// ---- 徽章沉浸式淡出（2026-12-22，参照 dsh-stock-bar"空闲淡出/悬停恢复"）----
+// 空闲阈值：指针离开（且无焦点/拖拽）持续此时长后进入淡出态；hover/焦点/拖拽任一持有即唤醒
+export const BADGE_DIM_IDLE_MS = 10000
+
+// 纯决策：给定交互状态与当前时刻，返回徽章是否应处于淡出态。
+// sinceLeaveAt 为"最近一次失去交互持有"的时刻；undefined/非数（从未离开过）永不淡出。
+export function badgeDimmed(s, nowMs) {
+  if (!s || s.hovered || s.focused || s.dragging) return false
+  if (typeof s.sinceLeaveAt !== 'number' || !isFinite(s.sinceLeaveAt)) return false
+  return nowMs - s.sinceLeaveAt >= BADGE_DIM_IDLE_MS
+}

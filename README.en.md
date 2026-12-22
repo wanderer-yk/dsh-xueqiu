@@ -26,7 +26,7 @@
 | 👥 Trending KOLs | Per-stock hot users (followers / verified badge) |
 | 💼 Watchlist | Persisted locally, add/remove in one click |
 | 🧲 Docked panel | Full panel docks **above the composer** (official `conversation.input.dock` slot), flows with layout, **never covers messages** |
-| 🏷️ Market region | Floating region: header row + four indices (SSE/SZSE/ChiNext/STAR50) in two columns + top-12 watchlist quotes in a two-column grid; click toggles the panel, drag to reposition, ⤡ grip resizes width 120–480px (double-click resets 320px), width & position persisted |
+| 🏷️ Market region | Floating region: header row + four indices (SSE/SZSE/ChiNext/STAR50) in two columns + top-12 watchlist quotes in a two-column grid; click toggles the panel, drag to reposition, ⤡ grip resizes width 120–480px (double-click resets 320px), width & position persisted; **immersive** — after 10s without pointer/focus it fades to a translucent thin line, hover/focus restores it (no transition under `prefers-reduced-motion`) |
 | 📏 Resizable | Drag the bottom handle (160px–85% viewport, double-click resets); height persisted |
 | ⌨️ Esc collapse | Esc closes detail first, then the panel; reopen via badge or ticker bar |
 | 🛡️ Request guard | Concurrency 2 + 100ms min gap; **30s watchdog** reports timeouts to callers (hung requests honestly hold their slot until they truly settle, never faking a release that breaks the concurrency cap); cookie risk-control auto reseed & retry; rate-limit backoff; **auto-pauses all polling while the tab is hidden** |
