@@ -20,8 +20,8 @@ defaults:
 
 jobs:
   static-install-smoke:
-    # 钉 24.04：runner 升 26.04 后 rc.1 的 curl token 鉴权 unauthorized（2026-12-14，
-    # 昨日同 HEAD 同 rc.1 全绿；浏览器 token 流不受影响，疑 curl/网关在 26.04 行为差异）
+    # 钉 24.04：runner 升 26.04 后 curl token 鉴权曾 unauthorized（2026-12-14，
+    # 同 HEAD 同 rc.1 前一日全绿；浏览器 token 流不受影响，疑 curl/网关在 26.04 行为差异）
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -29,8 +29,9 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        # 钉 0.3.0-rc.1（2026-12-14）：rc.2 当天发布改了 web 鉴权语义，static-smoke
-        # 全部 unauthorized（run 49251948868 实证）；适配 rc.2 后再升。原注释：@latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
+        # 钉 0.3.0-rc.4（2026-12-22）：本机实测 static-smoke 7/7 + Playwright E2E 10/1skip
+        # 全绿（rc.2 的 web 鉴权语义变更对本插件无影响；e2e 侧修复陈旧 storageState 复用）。
+        # 原注释：@latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
         # prerelease（rc/alpha），裸包名可能被按范围 * 解析——* 不匹配 prerelease，
         # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
         # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
