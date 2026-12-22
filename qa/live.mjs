@@ -1,5 +1,9 @@
 // 真实数据测试：走本机 curl 直连雪球（与插件相同的请求路径）。运行: node qa/live.mjs
 // 注意会消耗真实请求配额（约 30 个上游请求），不要高频重复跑。
+// Cookie 来源：环境变量 XQ_COOKIE（CI secret，原始 Cookie 请求头字符串，需含 xq_a_token），
+// 与 qa/contract.mjs 同源。2026-12 雪球上线 EdgeOne 风控后匿名播种链路（ensureCookie）
+// 全死（qa/probe-seed.mjs 实证：所有候选 URL 拿不到 xq_a_token），无 Cookie 的 live 跑
+// 必红——CI schedule 已注入 secret；本地跑建议先在面板登录生成 ~/.xueqiu-login.json。
 import { loadPlugin, makeCtx, realShell } from './mock-ctx.js'
 
 let pass = 0, fail = 0, warn = 0
@@ -8,9 +12,20 @@ function warnIf(cond, name) { if (cond) { warn++; console.log('  ⚠️ ' + name
 // 防御式访问：上游拒绝/限流时 r.data 为 undefined，测试应报失败而非 TypeError 崩溃
 const D = (r) => (r && r.data) || {}
 const A = (x) => Array.isArray(x) ? x : []
+// 列表/分时/K线根的防御式取数组：上游返回错误结构（400016/风控页）时字段缺失，
+// 断言应 ❌ 而非在 ok() 参数求值时 TypeError 崩溃（2026-12-22 CI run 50954635332 实证）
+const L = (r) => A(D(r).list)
+const I = (r) => A(D(r).items)
+const W = (r) => A(D(r).rows)
 
 const plugin = loadPlugin()
-const ctx = makeCtx({ shell: realShell() })
+// XQ_COOKIE 预置为登录态文件（loadLogin 读 .xueqiu-login.json，mock fs 按 basename 取）
+const envCookie = (process.env.XQ_COOKIE || '').trim()
+const ctx = makeCtx({
+  shell: realShell(),
+  files: envCookie.includes('xq_a_token') ? { '.xueqiu-login.json': JSON.stringify({ cookie: envCookie }) } : {},
+})
+console.log('cookie 来源: ' + (envCookie.includes('xq_a_token') ? 'XQ_COOKIE 环境变量（登录态）' : '无（匿名，2026-12 风控后大概率失败）'))
 const call = await pluginApi(plugin, ctx)
 function pluginApi(p, c) {
   let handler = null
@@ -23,13 +38,13 @@ function pluginApi(p, c) {
 console.log('== L1 行情 (quote/quoteDetail/minute) ==')
 {
   const r = await call('quote', { symbols: ['SH600519', '00700', 'AAPL', 'SH000001'] })
-  ok(r.ok && D(r).list.length === 4, 'quote 混合 A股/港/美/指数 4 只全部返回')
-  const moutai = D(r).list.find((q) => q.symbol === 'SH600519')
+  ok(r.ok && L(r).length === 4, 'quote 混合 A股/港/美/指数 4 只全部返回')
+  const moutai = L(r).find((q) => q.symbol === 'SH600519')
   ok(moutai && moutai.name.includes('茅台'), '茅台名称正确')
-  ok(moutai && Number(moutai.current) > 100, '茅台现价 >100 (' + moutai.current + ')')
-  const idx = D(r).list.find((q) => q.symbol === 'SH000001')
+  ok(moutai && Number(moutai.current) > 100, '茅台现价 >100 (' + (moutai || {}).current + ')')
+  const idx = L(r).find((q) => q.symbol === 'SH000001')
   ok(idx && idx.name.includes('上证'), '上证指数识别')
-  ok(D(r).list.every((q) => q.percent !== null && q.percent !== undefined), '全部有涨跌幅')
+  ok(L(r).every((q) => q.percent !== null && q.percent !== undefined), '全部有涨跌幅')
 }
 {
   const r = await call('quoteDetail', { symbol: 'SH600519' })
@@ -51,32 +66,33 @@ console.log('== L1 行情 (quote/quoteDetail/minute) ==')
     else if (bjMin >= LUNCH + 2 && bjMin < REOPEN + 2) floor = 118                                       // 午休：早盘已收 ~121 点
     else if (bjMin >= REOPEN + 2 && bjMin <= CLOSE + 10) floor = Math.min(238, 121 + (bjMin - REOPEN) - 3) // 午后进行中（封顶防节假日误判）
   }
-  ok(r.ok && D(r).items.length > floor, 'minute 分时数据点数合理 (' + D(r).items.length + ' > ' + floor + ')')
+  ok(r.ok && I(r).length > floor, 'minute 分时数据点数合理 (' + I(r).length + ' > ' + floor + ')')
   ok(D(r).last_close !== null && D(r).last_close !== undefined, 'minute 有昨收基准')
 }
 
 console.log('== L2 K线 ==')
 for (const period of ['day', 'week', '60m', '5m']) {
   const r = await call('kline', { symbol: 'SH600519', period, count: 30 })
-  ok(r.ok && D(r).rows.length >= 20 && D(r).rows.length <= 30, `kline ${period} 返回 ${D(r).rows.length} 根`)
+  ok(r.ok && W(r).length >= 20 && W(r).length <= 30, `kline ${period} 返回 ${W(r).length} 根`)
   if (r.ok) {
-    const bad = D(r).rows.filter((k) => !(k.high >= k.low && k.high >= k.open && k.high >= k.close && k.low <= Math.min(k.open, k.close)))
+    const bad = W(r).filter((k) => !(k.high >= k.low && k.high >= k.open && k.high >= k.close && k.low <= Math.min(k.open, k.close)))
     ok(bad.length === 0, `kline ${period} OHLC 一致性(high>=low,high>=open/close)`)
-    const ts = D(r).rows.map((k) => k.timestamp)
+    const ts = W(r).map((k) => k.timestamp)
     ok(ts.every((t, i) => i === 0 || t > ts[i - 1]), `kline ${period} 时间升序`)
   }
 }
 {
   // 传入超范围 count → RPC 层钳制 5..500
   const r = await call('kline', { symbol: 'SH600519', count: 99999 })
-  ok(r.ok && D(r).rows.length <= 500, 'kline count 超上限被钳制 (' + D(r).rows.length + ')')
+  ok(r.ok && W(r).length <= 500, 'kline count 超上限被钳制 (' + W(r).length + ')')
 }
 {
   // begin 翻页：取第一页最早一根往前取历史
   const p1 = await call('kline', { symbol: 'SH600519', count: 20 })
-  const earliest = D(p1).rows[0].timestamp
+  const earliest = (W(p1)[0] || {}).timestamp
   const p2 = await call('kline', { symbol: 'SH600519', count: 20, begin: earliest })
-  ok(p2.ok && D(p2).rows[D(p2).rows.length - 1].timestamp === earliest && D(p2).rows.slice(0, -1).every((k) => k.timestamp < earliest), 'kline begin 翻页取更早历史(含边界根)')
+  const last = W(p2)[W(p2).length - 1] || {}
+  ok(p2.ok && last.timestamp === earliest && W(p2).slice(0, -1).every((k) => k.timestamp < earliest), 'kline begin 翻页取更早历史(含边界根)')
 }
 {
   // begin 边界语义判别（fetchEarlierKline 的 STEP 步长设计依赖此语义）：
@@ -84,14 +100,14 @@ for (const period of ['day', 'week', '60m', '5m']) {
   // = 后一根 ⇒ ceil（≥begin 第一根）。2026-10-21 实测为 inclusive；若此断言失败，
   // 说明上游语义变更，须重审 client fetchEarlierKline 的 STEP 表（month=20d 基于 inclusive）。
   const m = await call('kline', { symbol: 'SH600519', period: 'month', count: 6 })
-  const rows = D(m).rows
+  const rows = W(m)
   ok(m.ok && rows.length >= 3, 'month kline 至少 3 根用于边界判别')
   if (m.ok && rows.length >= 3) {
     const raw = rows[rows.length - 1].timestamp
     const prev = rows[rows.length - 2].timestamp
     const mid = prev + Math.floor((raw - prev) / 2)
     const q = await call('kline', { symbol: 'SH600519', period: 'month', count: 5, begin: mid })
-    const first = D(q).rows[D(q).rows.length - 1].timestamp
+    const first = (W(q)[W(q).length - 1] || {}).timestamp
     ok(first === prev, `begin 中点返回前一根 ⇒ inclusive 语义 (first=${first}, prev=${prev}; 若=${raw} 则为 ceil，须重审 STEP 表)`)
   }
 }
@@ -99,27 +115,27 @@ for (const period of ['day', 'week', '60m', '5m']) {
 console.log('== L3 热榜/搜索/帖子 ==')
 {
   const r = await call('hot', { market: 'cn', size: 10 })
-  ok(r.ok && D(r).list.length === 10, 'hot cn 返回 10 条')
-  ok(D(r).list.every((h) => h.symbol && h.name), 'hot 每条有 symbol+name')
+  ok(r.ok && L(r).length === 10, 'hot cn 返回 10 条')
+  ok(L(r).every((h) => h.symbol && h.name), 'hot 每条有 symbol+name')
   const hk = await call('hot', { market: 'hk', size: 5 })
-  ok(hk.ok && D(hk).list.length >= 1, 'hot hk 有数据')
+  ok(hk.ok && L(hk).length >= 1, 'hot hk 有数据')
 }
 {
   for (const q of ['茅台', 'maotai', '600519', 'AAPL']) {
     const r = await call('search', { q })
-    ok(r.ok && D(r).list.length > 0, `search "${q}" 有候选`)
-    if (q === '600519') ok(D(r).list.some((it) => it.code === 'SH600519'), 'search 600519 命中 SH600519')
-    if (q === 'AAPL') ok(D(r).list.some((it) => String(it.code).toUpperCase().includes('AAPL')), 'search AAPL 命中美股')
+    ok(r.ok && L(r).length > 0, `search "${q}" 有候选`)
+    if (q === '600519') ok(L(r).some((it) => it.code === 'SH600519'), 'search 600519 命中 SH600519')
+    if (q === 'AAPL') ok(L(r).some((it) => String(it.code).toUpperCase().includes('AAPL')), 'search AAPL 命中美股')
   }
   const empty = await call('search', { q: '' })
-  ok(empty.ok && D(empty).list.length === 0, 'search 空串返回空列表(不发请求)')
+  ok(empty.ok && L(empty).length === 0, 'search 空串返回空列表(不发请求)')
 }
 {
   const r = await call('searchPosts', { q: '贵州茅台', count: 5 })
   // 帖子搜索对 IP/登录态敏感：机房 IP 可能被拒（结构化错误），本机正常返回列表
   if (r.ok) {
-    ok(Array.isArray(D(r).list), 'searchPosts 返回列表')
-    warnIf(D(r).list.length === 0, 'searchPosts 0 条（可能需登录态，正常可接受）')
+    ok(Array.isArray(L(r)), 'searchPosts 返回列表')
+    warnIf(L(r).length === 0, 'searchPosts 0 条（可能需登录态，正常可接受）')
   } else {
     warnIf(true, 'searchPosts 被上游拒绝（IP/登录态敏感，CI 机房正常）: ' + String(r.error || '').slice(0, 60))
   }
@@ -129,24 +145,24 @@ console.log('== L4 快讯/翻页 ==')
 {
   const p1 = await call('news', { count: 15 })
   // 已知问题 F3(P3): 上游忽略 count 参数，匿名固定返回 10 条
-  ok(p1.ok && D(p1).items.length > 0 && D(p1).items.length <= 10, 'news 第一页返回条数 (' + D(p1).items.length + ', 上游固定10)')
-  const ids = D(p1).items.map((n) => n.id)
+  ok(p1.ok && I(p1).length > 0 && I(p1).length <= 10, 'news 第一页返回条数 (' + I(p1).length + ', 上游固定10)')
+  const ids = I(p1).map((n) => n.id)
   ok(new Set(ids).size === ids.length, 'news id 无重复')
-  const ts = D(p1).items.map((n) => n.created_at)
+  const ts = I(p1).map((n) => n.created_at)
   // 上游偶发相邻乱序（同秒发布/重要快讯插队，Windows CI 2026-08-25 实测）：
   // 只拦"真乱序"（比 3 条之前的水位还新），允许相邻 ±2 位交换
   ok(ts.every((t, i) => i < 3 || t <= Math.max(...ts.slice(Math.max(0, i - 3), i - 1))), 'news 时间大体降序（容±2位交换）')
   const oldest = ids[ids.length - 1]
   const p2 = await call('news', { count: 15, max_id: oldest })
-  ok(p2.ok && D(p2).items.length > 0, 'news max_id 翻页有结果')
-  ok(D(p2).items.every((n) => n.id < oldest), 'news 翻页全是更早的条目')
+  ok(p2.ok && I(p2).length > 0, 'news max_id 翻页有结果')
+  ok(I(p2).every((n) => n.id < oldest), 'news 翻页全是更早的条目')
 }
 
 console.log('== L5 KOL/用户/财务 ==')
 {
   const r = await call('kol', { symbol: 'SH600519', count: 5 })
-  ok(r.ok && D(r).list.length > 0, 'kol 茅台有热议用户 (' + D(r).list.length + ')')
-  ok(D(r).list.every((u) => u.screen_name && typeof u.followers_count === 'number'), 'kol 每条有昵称+粉丝数')
+  ok(r.ok && L(r).length > 0, 'kol 茅台有热议用户 (' + L(r).length + ')')
+  ok(L(r).every((u) => u.screen_name && typeof u.followers_count === 'number'), 'kol 每条有昵称+粉丝数')
 }
 {
   // 热议榜实时变动，榜首可能是注销/私密账号：从 top3 里任取一个成功即算链路正常
@@ -161,15 +177,15 @@ console.log('== L5 KOL/用户/财务 ==')
 }
 {
   const r = await call('finance', { symbol: 'SH600519' })
-  ok(r.ok && D(r).list.length > 0, 'finance 茅台有财报指标')
-  const latest = A(D(r).list)[0]
+  ok(r.ok && L(r).length > 0, 'finance 茅台有财报指标')
+  const latest = L(r)[0]
   ok(latest && latest.report_date && latest.basic_eps !== null, 'finance 最新期有 EPS')
 }
 
 console.log('== L6 异常输入 ==')
 {
   const r = await call('quote', { symbols: 'NOT_A_CODE_12345' })
-  ok(r.ok && D(r).list.length === 0, 'quote 不存在的代码返回空列表不崩')
+  ok(r.ok && L(r).length === 0, 'quote 不存在的代码返回空列表不崩')
 }
 {
   const r = await call('kline', { symbol: 'XX000000' })
@@ -178,11 +194,11 @@ console.log('== L6 异常输入 ==')
 }
 {
   const r = await call('hot', { market: 'mars', size: 100 })
-  ok(r.ok && D(r).list.length > 0, 'hot 非法 market 回退 cn')
+  ok(r.ok && L(r).length > 0, 'hot 非法 market 回退 cn')
 }
 {
   const r = await call('news', { count: 'abc' })
-  ok(r.ok && D(r).items.length > 0, 'news count 非数字回退默认')
+  ok(r.ok && I(r).length > 0, 'news count 非数字回退默认')
 }
 {
   const r = await call('kol', { symbol: 'ZZZZZZ', count: 8 })

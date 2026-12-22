@@ -79,8 +79,11 @@ jobs:
         run: node qa/live.mjs
         env:
           XQ_TRANSPORT: fetch
+          XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
       - name: Live API test
         run: node qa/live.mjs
+        env:
+          XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
 
   # Windows 支持：DSH win32 层 shell 为 PowerShell。curl.exe 显式调用绕开 PS 5.1 的
   # Invoke-WebRequest 别名；离线套件每次 PR 全量跑，live.mjs（pwsh 真连雪球含匿名
@@ -118,6 +121,8 @@ jobs:
         # 接口结构变更的硬门禁由 live-contract（带 XQ_COOKIE secret）承担。
         continue-on-error: true
         run: node qa/live.mjs
+        env:
+          XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
       # 真 Win10 老用户环境：DSH win32 层在无 pwsh 7 时回退 powershell.exe(5.1)。
       # XQ_FORCE_PS51=1 强制测试桩走同款回退 + UTF-8 编码声明（5.1 OEM 代码页防中文乱码）。
       - name: Live API test via Windows PowerShell 5.1 fallback (real Xueqiu)
@@ -127,6 +132,7 @@ jobs:
         run: node qa/live.mjs
         env:
           XQ_FORCE_PS51: '1'
+          XQ_COOKIE: ${{ secrets.XQ_COOKIE }}
 
   # Playwright 浏览器 E2E（试点 lane，2026-12-14 起）：webServer 托管合成引导实例
   # （e2e/start-dsh.mjs），badge.spec.mjs 10 测试全量覆盖（7 必跑 + 3 带环境豁免守卫，迁移自旧
