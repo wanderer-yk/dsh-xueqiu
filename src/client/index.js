@@ -1319,7 +1319,7 @@ var plugin_default = {
       const setErr = opts.setErr;
       const [view, setView] = React.useState(null);
       const [detail, setDetail] = React.useState(null);
-      const [secState2, setSecState] = React.useState({});
+      const [secState, setSecState] = React.useState({});
       const klineStash = React.useRef(null);
       const [klinePeriod, setKlinePeriod] = React.useState("day");
       const [chartMode, setChartMode] = React.useState("kline");
@@ -1467,6 +1467,8 @@ var plugin_default = {
       return {
         view,
         detail,
+        secState,
+        // 详情三态（1.29.0 曾漏出——XueqiuPanel 引用未定义标识符致面板槽位崩溃，1.29.1 修复）
         klinePeriod,
         setKlinePeriod,
         chartMode,
@@ -1918,7 +1920,7 @@ var plugin_default = {
       const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr });
       const { login, loginOpen, setLoginOpen, cookieInput, setCookieInput, loginBusy, loginMsg, setLoginMsg, doLogin, doLogout, doPull } = useLogin({ onSynced: refreshMarket });
       const { hot, hotMarket, pickHotMarket, news, newsMore, newsNoMore, refreshContent, loadMoreNews } = useHotNewsData({ setErr });
-      const { view, detail, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr });
+      const { view, detail, secState, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr });
       React.useEffect(function() {
         setLoading(true);
         refreshMarket().then(function() {

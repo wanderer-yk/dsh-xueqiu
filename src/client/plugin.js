@@ -826,6 +826,7 @@ export default {
       function closeDetail() { setView(null) }
       return {
         view: view, detail: detail,
+        secState: secState,   // 详情三态（1.29.0 曾漏出——XueqiuPanel 引用未定义标识符致面板槽位崩溃，1.29.1 修复）
         klinePeriod: klinePeriod, setKlinePeriod: setKlinePeriod,
         chartMode: chartMode, setChartMode: setChartMode,
         openDetail: openDetail, closeDetail: closeDetail,
@@ -1223,7 +1224,7 @@ export default {
       const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr: setErr })
       const { login, loginOpen, setLoginOpen, cookieInput, setCookieInput, loginBusy, loginMsg, setLoginMsg, doLogin, doLogout, doPull } = useLogin({ onSynced: refreshMarket })
       const { hot, hotMarket, pickHotMarket, news, newsMore, newsNoMore, refreshContent, loadMoreNews } = useHotNewsData({ setErr: setErr })
-      const { view, detail, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr: setErr })
+      const { view, detail, secState, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr: setErr })
 
       // 初始加载：行情 → 内容（热榜/快讯）；登录态在 useLogin 内并行探测
       React.useEffect(function () {

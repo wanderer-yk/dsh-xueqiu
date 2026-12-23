@@ -293,6 +293,10 @@ test('详情三态：骨架占位 → 数据落位，结算后无残留骨架', 
   await expect(hotRow).toBeVisible({ timeout: 30_000 })
   await hotRow.click()
 
+  // 防空转：详情必须真的渲染出来（返回按钮可见）——1.29.0 的 secState 漏出曾让面板槽位
+  // 整体崩溃，而骨架断言在空 dock 上被欺骗性满足（skb 计数 0 ≡ 结算）。此断言是那次的补丁。
+  await expect(dock.locator('.xq-detail-name')).toBeVisible({ timeout: 30_000 })
+
   // 结算判定：详情打开后，骨架 shimmer（.xq-skb）最终必须全部消失——
   // 换成真数据、空数据不渲染或"加载失败"文案，三态任意其一，唯独骨架不能残留
   await expect
