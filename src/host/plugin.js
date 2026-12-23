@@ -1,10 +1,10 @@
 // src/host/plugin.js — dsh-xueqiu Host 插件入口（手写真源）。
-// 数据层组合：curl 传输 + cookie 播种 + 重试/缓存编排 + actions + 状态持久化 + RPC/工具注册。
+// 数据层组合：fetch 传输 + cookie 播种 + 重试/缓存编排 + actions + 状态持久化 + RPC/工具注册。
 // 纯逻辑拆在 sibling 模块；本文件与模块一起由 scripts/gen-static.py 捆绑生成
 // dynamic/host.js（函数体形态）与 src/index.js（单文件 ESM）——勿手改生成物。
 // 模块约束：import 仅限 './x.js' 单行具名；跨模块顶层不得重名（拼接后共享作用域）。
 
-import { enc, toQuery, nz, sanitize, sanitizeCookie, isWafHtml, parseCookiePairs, clampInt } from './util.js'
+import { enc, toQuery, nz, sanitize, isWafHtml, parseCookiePairs, clampInt } from './util.js'
 import { makeCache } from './cache.js'
 import { makeScheduler } from './scheduler.js'
 import { classifyError } from './classify.js'
@@ -20,23 +20,14 @@ export default {
     const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     const BASE = 'https://stock.xueqiu.com'
     const SITE = 'https://www.xueqiu.com'
-    // 跨平台：Windows 上 DSH shell 层是 PowerShell（pwsh -Command），单引号字面量语义与 POSIX 一致；
-    // 但 PS 5.1 里 curl 是 Invoke-WebRequest 的别名 → 显式 curl.exe（Win10+ 自带）；
-    // /dev/null 在 Windows 不存在 → NUL。Cookie 值里的引号（正常不会有）剥除以防注入。
-    const WIN = typeof process !== 'undefined' && process.platform === 'win32'
-    const CURL = WIN ? 'curl.exe' : 'curl'
-    const NULL_DEV = WIN ? 'NUL' : '/dev/null'
-    // 客户端 call() 超时预算 25s（见 attemptChain 处注释与 scheduler.js 头注释）：
-    // fetch 失败后 shell 兜底按"剩余预算"给 timeoutMs，不再全额 15s
-    const CLIENT_BUDGET_MS = 25000
     // 测试时钟接缝（qa 专属，生产不设 env 恒默认值）：退避基数与预播种等待预算
     const BACKOFF_BASE_MS = Number(process.env.XQ_BACKOFF_BASE_MS) || 2000
     const SEED_WAIT_MS = Number(process.env.XQ_SEED_WAIT_MS) || 20000
     const DEFAULT_WATCHLIST = ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL']
 
     const state = { cookie: '' }
-    // P2 传输分发（2026-12-11）：进程内 fetch 优先（连接复用，DSH 代理策略自动继承），
-    // shell+curl 兜底。降级策略见 src/host/transport.js 头注释。
+    // 传输（2026-12-23 简化）：进程内 fetch 单一路径（连接复用，DSH 代理策略自动继承）。
+    // shell+curl 兜底与降级窗口已删除；无 fetch 的宿主环境请求直接失败。
     const http = makeHttp({
       fetchImpl: (typeof fetch !== 'undefined') ? fetch : null,
       userAgent: UA
@@ -121,7 +112,7 @@ export default {
     let cookieSeeding = null
     async function ensureCookie(force) {
       if (state.cookie && !force) return state.cookie
-      // 播种失败冷却：上游断网/被封时每个请求都打 2 个种子 curl 会形成风暴，失败后 5s 内直接走无 cookie 路径
+      // 播种失败冷却：上游断网/被封时每个请求都打种子链会形成风暴，失败后 5s 内直接走无 cookie 路径
       if (seedDown()) return ''
       if (cookieSeeding) {
         if (!force) return cookieSeeding // 并发去重：同一时刻只播种一次（读盘与播种共用该通道）
@@ -131,8 +122,6 @@ export default {
         if (cookieSeeding) return cookieSeeding   // 等待期间另一并发 force 已创建新播种：搭车，不双播（复审 ⚠️-2）
         if (seedDown()) return ''   // 在途失败已进冷却窗：force 也尊重（防种子风暴），本轮走无 cookie 路径
       }
-      const shell = getShell()
-      if (!shell) return ''
       cookieSeeding = (async function () {
       // 落盘复用优先（非 force）：上个会话的好 cookie 免播种——force 意味着当前 cookie
       // 已被上游判失效，盘上那份通常同源更旧，直接走重播种
@@ -140,49 +129,25 @@ export default {
       // 播种 URL 兜底链：/hq 无 WAF 挑战、直接发全套匿名 token（PR#2）；
       // 首页 / 在部分地区会被阿里云 WAF JS 挑战接管（只发 acw_tc），作第一备选。
       // 逐个尝试，拿到 xq_a_token 即成功；全部失败返回空串走无 cookie 路径。
-      // 候选 URL 扩容请先跑 node qa/probe-seed.mjs 实测（勿凭猜测加链）。
+      // 候选 URL 扩容请先跑 node qa/probe-seed.mjs 实测可达性（勿凭猜测加链；该探针为独立 curl 形态，仅测 URL 可达性）。
       const seedUrls = [
         'https://xueqiu.com/hq',
         'https://www.xueqiu.com/'
       ]
-      // 播种请求指纹硬化：裸 curl 的头组合（无 Accept-Language/sec-fetch）易被边缘节点
-      // （TencentEdgeOne）识别为非浏览器流量直接拦（HTTP 5xx 不发任何 cookie）。补齐
-      // 浏览器导航请求的典型头 + --compressed 收窄指纹差异；效果对照见 qa/probe-seed.mjs。
-      const SEED_HDRS = " -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'" +
-        " -H 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8'" +
-        " -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-User: ?1'" +
-        " -H 'Upgrade-Insecure-Requests: 1'"
-      // P2：进程内 fetch 播种前置（零进程开销，连接随后复用）；拿不到 token 或
-      // fetchSeed 不可用（旧 Node/降级窗口）时落到下方既有 curl 播种链，行为不变。
-      // 注意：此处用块内局部 seen/pairs，不碰下方 curl 链的同名变量（曾因引用
-      // 后置 let 声明触发 TDZ，播种全挂——冷启动实测当场抓获）。
-      if (http.canFetch()) {
-        for (let i = 0; i < seedUrls.length; i++) {
-          const setCookies = await http.fetchSeed(seedUrls[i])
-          if (!setCookies || !setCookies.length) continue
-          const fb = parseCookiePairs(setCookies, false)
-          if (fb.seen.xq_a_token) {
-            state.seedFailedAt = 0
-            if (!fb.seen.u) fb.pairs.push('u=' + String(Date.now()) + String(Math.floor(Math.random() * 1e6)))
-            state.cookie = fb.pairs.join('; ')
-            persistAnonCookie(state.cookie)
-            dbgEvent('seed-ok', 'via-fetch cookies=' + fb.pairs.length)
-            return state.cookie
-          }
-        }
-      }
+      // 播种请求头为浏览器导航指纹（fetchSeed 内置；裸 UA 头组合曾因被 TencentEdgeOne
+      // 识别为非浏览器流量直接拦，补齐典型头后才拿到 cookie——教训保留于此）。
+      // 注意：探针 qa/probe-seed.mjs 是独立 curl 形态，不再镜像本播种链的传输指纹。
+      // 单种子 8s：播种在调度闸外进行、不占并发槽（见 attemptChain）；
+      // 最坏 2×8s 播种 + 单次数据请求决定链路总时长，由客户端超时兜底。
+      // 已知差异：fetch 的 getSetCookie 只含最终响应的 Set-Cookie（curl -D - 会汇总
+      // 每一跳），中间跳的 acw_tc 类 cookie 拿不到——种子链只判 xq_a_token、缺 u 补随机值，
+      // 且首候选 /hq 无重定向，语义不受影响。
       let seen = {}
       let pairs = []
       for (let i = 0; i < seedUrls.length; i++) {
-        // 单种子 8s（spec 10s）：播种在调度闸外进行、不占并发槽（见 attemptChain）；
-        // 最坏 2×10s 播种 + 单次数据 curl 15s 决定链路总时长，由客户端 25s 超时兜底
-        // （曾为 12s/15s：慢网下链路时长翻倍，客户端等不到自愈完成）
-        const cmd = CURL + " -s -L --compressed --max-time 8 -D - -o " + NULL_DEV + " '" + seedUrls[i] + "' -H 'User-Agent: " + UA + "'" + SEED_HDRS
-        const spec = shell.resolve({ command: cmd, timeoutMs: 10000, stdoutMaxBytes: 65536 })
-        let res = null
-        try { res = await runShell(shell, spec) } catch (e) { res = null }
-        if (!res || res.exitCode !== 0) continue
-        const parsed = parseCookiePairs(String(res.stdout.text || '').split('\n'), true)
+        const setCookies = await http.fetchSeed(seedUrls[i])
+        if (!setCookies || !setCookies.length) continue
+        const parsed = parseCookiePairs(setCookies, false)
         seen = parsed.seen
         pairs = parsed.pairs
         if (seen.xq_a_token) break // 拿到核心 token，播种成功
@@ -208,8 +173,8 @@ export default {
       return r
     }
 
-    // 传输分发：解析 cookie 后按可用性选路（fetch 优先，降级窗口/强制/无 fetch 环境走 shell）。
-    // cookie 的解析逻辑与登录态判定保持单一出处，两条传输拿到完全一致的 cookie。
+    // 传输入口（原 curl()，保留函数名以减少调用点改动）：解析 cookie 后单一路径发请求。
+    // cookie 的解析逻辑与登录态判定保持单一出处。
     async function curl(url, opts) {
       opts = opts || {}
       // 登录态降级记忆（M6）：冷却窗内登录 cookie 视为不可用，直接走匿名种子 cookie
@@ -217,59 +182,10 @@ export default {
       const cookie = opts.cookie !== undefined ? opts.cookie
         : (opts.anonymous || !loginUsable) ? await ensureCookie(false)
         : login.cookie
-      if (http.canFetch()) {
-        try {
-          const t0 = Date.now()
-          return await http.request(url, { method: opts.method || 'GET', body: opts.body, cookie: cookie })
-        } catch (e) {
-          // 非幂等 POST 不做 fetch→shell 二次重放（P0-2 修订）：fetch 超时≠请求未到达，
-          // 重放可能重复写；云端自选 add 是集合语义后果趋零，但"不重放"仍是正确默认，
-          // 上层按既有"失败由下次同步纠正"语义处理
-          if (String(opts.method || 'GET').toUpperCase() !== 'GET') throw new Error(String((e && e.message) || e))
-          // shell 兜底用剩余预算而非全额 15s：fetch 已耗最多 12s，再给 15s 会撞穿
-          // 客户端 25s 预算（attemptChain 注释）/30s 看门狗
-          const remain = Math.max(3000, CLIENT_BUDGET_MS - (Date.now() - t0))
-          try { return await curlViaShell(url, cookie, Object.assign({}, opts, { timeoutMs: remain })) } catch (e2) { throw new Error(String((e2 && e2.message) || e2)) }
-        }
-      }
-      return curlViaShell(url, cookie, opts)
-    }
-
-    // shell+curl 兜底路径（原 curl() 实现，cookie 改为外部解析后传入）。
-    // URL 单引号转义/cookie 走 stdin 等注入防御在此层——fetch 层各有一份同语义消毒。
-    async function curlViaShell(url, cookie, opts) {
-      url = String(url).replace(/'/g, '%27')
-      const shell = getShell()
-      if (!shell) throw new Error('shell 服务不可用，无法访问雪球')
-      // 兜底超时：调用方可传剩余预算（curl() 的 fetch 失败路径）；--max-time 比 spec 少 1s，
-      // 让 curl 先于 shell 层超时自行结算，避免挂起请求占槽
-      const timeoutMs = opts.timeoutMs || 15000
-      // method 白名单（审查 M8）：URL/body/cookie 已消毒，唯独 method 此前裸拼——
-      // 当前调用点均为内部常量，白名单是防未来外源输入的 1 行加固
-      const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : 'GET'
-      // -L 与 fetch 路径 redirect:'follow' 对齐（审查 P2-#1：数据链无 -L 时上游 302
-      // 两路径分类不同——fetch 到目标页归 [waf]，curl 得空 body 归 [empty]）
-      let cmd = CURL + " -s -L --max-time " + Math.max(2, Math.floor((timeoutMs - 1000) / 1000)) + " -X " + method + " '" + url + "'"
-      cmd += " -H 'User-Agent: " + UA + "'"
-      cmd += " -H 'Referer: https://www.xueqiu.com/'"
-      cmd += " -H 'Accept: application/json'"
-      let stdin
-      if (cookie) {
-        // 登录态不进 argv（ps 可见）、不落临时文件（无删除原语）：经 stdin 以 -H @- 注入 header。
-        // 剥除引号与换行——stdin 中换行即新 header 行，必须防 header 注入
-        cmd += ' -H @-'
-        stdin = 'Cookie: ' + sanitizeCookie(cookie) + '\n'
-      }
-      if (opts.body) {
-        cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, '%27') + "'"
-      }
-      const spec = shell.resolve({ command: cmd, timeoutMs: timeoutMs, stdoutMaxBytes: 4194304, stdin: stdin })
-      const result = await runShell(shell, spec)
-      if (result.exitCode !== 0) {
-        // 不回显 stderr：bash 语法错误会把完整命令行（含内部拼接细节）透给调用方
-        throw new Error('curl 失败 (' + result.exitCode + ')')
-      }
-      return String(result.stdout.text || '')
+      // 单一传输：失败直接抛错（错误分类在 getJSON 层），无二次重放——超时≠请求未到达，
+      // 非幂等 POST（云端自选 add/cancel）重放可能重复写，"不重放"是正确默认，
+      // 上层按既有"失败由下次同步纠正"语义处理
+      return await http.request(url, { method: opts.method || 'GET', body: opts.body, cookie: cookie, timeoutMs: opts.timeoutMs })
     }
 
     async function getJSON(path, params, opts) {
@@ -377,13 +293,13 @@ export default {
       //（种子 spec 的 timeoutMs 由 shell 层执行，mock/挂死 shell 不认），无兜底则请求
       // 永久悬挂（edge.mjs 全挂 shell 用例当场抓获）。预算 = 种子链真实上界（2×10s）。
       const p = (async function () {
-        // M6 冷却窗（loginInvalidUntil）路径同样预播种：此时 curl 层会走匿名惰性播种，
-        // 不预播种则 gate 内「2×种子 + 数据 curl」最坏 ~45s 撞穿 30s 看门狗（假 [timeout]），
+        // M6 冷却窗（loginInvalidUntil）路径同样预播种：此时传输层会走匿名惰性播种，
+        // 不预播种则 gate 内「2×8s 种子 + 数据请求」最坏 ~31s 撞穿 30s 看门狗（假 [timeout]），
         // 与匿名路径同款暴露面（2026-12-15 复审 ⚠️-1）
         if (opts.cookie === undefined && (anonymous || !login || Date.now() < loginInvalidUntil)) {
           await new Promise(function (resolve, reject) {
             const cancel = ctx.timeout(function () {
-              reject(new Error('[seed_wait] 预播种等待超时（shell 无响应），本次请求先报错，稍后自动重试'))
+              reject(new Error('[seed_wait] 预播种等待超时（播种链无响应），本次请求先报错，稍后自动重试'))
             }, SEED_WAIT_MS)
             ensureCookie(false).then(function (v) { try { cancel() } catch (e) { /* ignore */ } resolve(v) },
               function (e) { try { cancel() } catch (e2) { /* ignore */ } reject(e) })
@@ -1295,4 +1211,3 @@ export default {
     }
   }
 }
-

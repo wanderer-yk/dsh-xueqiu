@@ -1,6 +1,6 @@
 // /tmp/host-edge-test.mjs — dsh-xueqiu host.js 黑盒边界测试（离线，fake shell）
 import { loadPlugin, makeCtx } from './mock-ctx.js'
-import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
+import { stockJson, KLINE, makeFakeFetch } from './fixtures.mjs'
 
 // 假时钟接缝（2026-12-15）：退避基数 10ms（生产 2s）、预播种 race 看门狗 300ms（生产 20s）。
 // 必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
@@ -14,30 +14,30 @@ function record(group, name, pass, detail) {
   console.log((pass ? '✅' : '❌') + ' [' + group + '] ' + name + (detail && !pass ? '  >> ' + String(detail).slice(0, 300) : ''))
 }
 
-// ---- fake shell：按 URL 关键字返回脚本化 JSON；可整体覆盖行为 ----
-// （stockJson/KLINE/makeFakeShell 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属）
-function defaultRespond(cmd) {
-  if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'HTTP/1.1 200 OK\nset-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
-  if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
-  if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
-  if (cmd.includes('quote.json')) return { exitCode: 0, stdout: { text: stockJson({ quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700 }, market: { status_id: 1 } }) }, stderr: { text: '' } }
-  if (cmd.includes('minute.json')) return { exitCode: 0, stdout: { text: stockJson({ last_close: 1690, items: [{ timestamp: 1, current: 1, avg_price: 1, percent: 1, volume: 1, high: 1, low: 1 }] }) }, stderr: { text: '' } }
-  if (cmd.includes('hot_stock/list')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ symbol: 'SH600519', code: '600519', name: '贵州茅台', current: 1700, percent: 1, chg: 1, exchange: 'CN', value: 1, rank_change: 1, increment: 1 }] }) }, stderr: { text: '' } }
-  if (cmd.includes('suggest_stock')) return { exitCode: 0, stdout: { text: JSON.stringify({ data: [{ code: 'SH600519', query: '贵州茅台', type: 1, stock_type: 1, label: 'A股' }] }) }, stderr: { text: '' } }
-  if (cmd.includes('search/status')) return { exitCode: 0, stdout: { text: JSON.stringify({ list: [{ id: 1, title: 't', description: '<script>alert(1)</script>  中文  🎉', created_at: 1, user: { id: 1, screen_name: 'u', followers_count: 2 } }] }) }, stderr: { text: '' } }
-  if (cmd.includes('livenews')) return { exitCode: 0, stdout: { text: JSON.stringify({ items: [{ id: 99, text: 'news', mark: 1, created_at: 1717000000000 }] }) }, stderr: { text: '' } }
-  if (cmd.includes('stock_hot_user')) return { exitCode: 0, stdout: { text: JSON.stringify([{ id: 1, screen_name: 'u', description: 'd', followers_count: 3, verified: true }]) }, stderr: { text: '' } }
-  if (cmd.includes('user_timeline')) return { exitCode: 0, stdout: { text: JSON.stringify({ statuses: [{ id: 1, text: 'p', created_at: 1, user: { id: 1, screen_name: 'u', followers_count: 9, status_count: 9, verified: false } }] }) }, stderr: { text: '' } }
-  if (cmd.includes('finance/cn/indicator')) return { exitCode: 0, stdout: { text: stockJson({ quote_name: '贵州茅台', last_report_name: '2024年报', list: [{ report_name: '2024年报', report_date: '2024-12-31', avg_roe: [30] }] }) }, stderr: { text: '' } }
-  if (cmd.includes('portfolio')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-  return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+// ---- 脚本化 fetch：按 URL 关键字返回脚本化 JSON；可整体覆盖行为 ----
+// （stockJson/KLINE/makeFakeFetch 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属）
+function defaultRespond(url) {
+  if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/', 'u=123; Path=/'] }
+  if (url.includes('/chart/kline')) return { text: KLINE }
+  if (url.includes('batch/quote')) return { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }
+  if (url.includes('quote.json')) return { text: stockJson({ quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700 }, market: { status_id: 1 } }) }
+  if (url.includes('minute.json')) return { text: stockJson({ last_close: 1690, items: [{ timestamp: 1, current: 1, avg_price: 1, percent: 1, volume: 1, high: 1, low: 1 }] }) }
+  if (url.includes('hot_stock/list')) return { text: stockJson({ items: [{ symbol: 'SH600519', code: '600519', name: '贵州茅台', current: 1700, percent: 1, chg: 1, exchange: 'CN', value: 1, rank_change: 1, increment: 1 }] }) }
+  if (url.includes('suggest_stock')) return { text: JSON.stringify({ data: [{ code: 'SH600519', query: '贵州茅台', type: 1, stock_type: 1, label: 'A股' }] }) }
+  if (url.includes('search/status')) return { text: JSON.stringify({ list: [{ id: 1, title: 't', description: '<script>alert(1)</script>  中文  🎉', created_at: 1, user: { id: 1, screen_name: 'u', followers_count: 2 } }] }) }
+  if (url.includes('livenews')) return { text: JSON.stringify({ items: [{ id: 99, text: 'news', mark: 1, created_at: 1717000000000 }] }) }
+  if (url.includes('stock_hot_user')) return { text: JSON.stringify([{ id: 1, screen_name: 'u', description: 'd', followers_count: 3, verified: true }]) }
+  if (url.includes('user_timeline')) return { text: JSON.stringify({ statuses: [{ id: 1, text: 'p', created_at: 1, user: { id: 1, screen_name: 'u', followers_count: 9, status_count: 9, verified: false } }] }) }
+  if (url.includes('finance/cn/indicator')) return { text: stockJson({ quote_name: '贵州茅台', last_report_name: '2024年报', list: [{ report_name: '2024年报', report_date: '2024-12-31', avg_roe: [30] }] }) }
+  if (url.includes('portfolio')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+  return { text: stockJson({}) }
 }
-const fakeShell = (respond) => makeFakeShell(respond || defaultRespond)
+const fakeFetch = (respond) => makeFakeFetch(respond || defaultRespond)
 
 // 建插件实例：files 预置持久化文件，shell 可覆盖
-function makePlugin({ files, shell } = {}) {
+function makePlugin({ files, fetch: fake } = {}) {
   const plugin = loadPlugin()
-  const sh = shell || fakeShell()
+  const ff = fake || fakeFetch()
   const toolSpecs = []
   globalThis.harness = {
     handle: (m, h) => { handler = h; return () => {} },
@@ -45,11 +45,13 @@ function makePlugin({ files, shell } = {}) {
     defineTool: (s) => s,
   }
   let handler = null
-  const ctx = makeCtx({ files: files ? { ...files } : {}, shell: sh })
-  plugin.apply(ctx)
+  const ctx = makeCtx({ files: files ? { ...files } : {}, fetch: ff })
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = ctx.__fetch
+  try { plugin.apply(ctx) } finally { if (prevFetch === undefined) delete globalThis.fetch; else globalThis.fetch = prevFetch }
   delete globalThis.harness
   const call = (action, args) => handler({ action, args: args === undefined ? {} : args })
-  return { call, shell: sh, toolSpecs, ctx }
+  return { call, fetch: ff, toolSpecs, ctx }
 }
 
 // 结构化断言：返回 {ok:boolean,...}，不抛未捕获异常
@@ -155,27 +157,27 @@ async function expectStructured(group, name, p, opts = {}) {
 // ================= 5. 雪球 API 异常返回 =================
 // a) HTTP 400 + JSON error
 {
-  const { call } = makePlugin({ shell: fakeShell((cmd) => cmd.includes(' -D - ')
-    ? { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\n' }, stderr: { text: '' } }
-    : { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }) })
+  const { call } = makePlugin({ fetch: fakeFetch((url) => url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/'
+    ? { setCookie: ['xq_a_token=a; Path=/'] }
+    : { text: stockJson({}) }) })
   await expectStructured('API异常', '业务层正常但 data 空（quote）', call('quote', { symbols: 'SH600519' }))
 }
-// b) curl 失败（模拟 400/网络层错误 exitCode!=0）→ network 重试链（500ms×2）
+// b) 网络层抛错（fetch 抛错）→ network 重试链（500ms×2）
 {
-  const sh = fakeShell((cmd) => ({ exitCode: 22, stdout: { text: '' }, stderr: { text: 'curl: (22) The requested URL returned error: 400' } }))
-  const { call } = makePlugin({ shell: sh })
-  await expectStructured('API异常', 'curl 400 (exit 22) 全程失败', call('quote', { symbols: 'SH600519' }), { timeoutMs: 25000 })
+  const sh = fakeFetch(() => ({ __throw: 'HTTP 400' }))
+  const { call } = makePlugin({ fetch: sh })
+  await expectStructured('API异常', '网络层抛错全程失败', call('quote', { symbols: 'SH600519' }), { timeoutMs: 25000 })
   record('API异常', '400 场景重试了 3 次(depth 0-2)', sh.calls.length >= 3, '实际请求次数=' + sh.calls.length)
 }
 // c) 429 / rate_limited JSON（error_code 400017）→ 指数退避 2s+4s
 {
   let n = 0
-  const sh = fakeShell((cmd) => {
-    if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\nset-cookie: u=1\n' }, stderr: { text: '' } }
+  const sh = fakeFetch((url) => {
+    if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=a; Path=/', 'u=1; Path=/'] }
     n++
-    return { exitCode: 0, stdout: { text: JSON.stringify({ error_code: 400017, error_description: '操作过于频繁' }) }, stderr: { text: '' } }
+    return { text: JSON.stringify({ error_code: 400017, error_description: '操作过于频繁' }) }
   })
-  const { call } = makePlugin({ shell: sh })
+  const { call } = makePlugin({ fetch: sh })
   const t0 = Date.now()
   const r = await expectStructured('API异常', '429 rate_limited 重试后失败', call('quote', { symbols: 'SH600519' }), { timeoutMs: 30000 })
   if (r) record('API异常', '429 错误码出现在 error 信息中', /rate_limited|频繁/.test(r.error || ''), 'error=' + r.error)
@@ -183,54 +185,54 @@ async function expectStructured(group, name, p, opts = {}) {
 }
 // d) HTML 登录页（200 + HTML body）→ waf 自愈重试（2 轮耗尽后报 [waf]；v1.22.16 前为 [parse] 不重试）
 {
-  const { call } = makePlugin({ shell: fakeShell((cmd) => cmd.includes(' -D - ')
-    ? { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\n' }, stderr: { text: '' } }
-    : { exitCode: 0, stdout: { text: '<!DOCTYPE html><html><body>请登录</body></html>' }, stderr: { text: '' } }) })
+  const { call } = makePlugin({ fetch: fakeFetch((url) => url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/'
+    ? { setCookie: ['xq_a_token=a; Path=/'] }
+    : { text: '<!DOCTYPE html><html><body>请登录</body></html>' }) })
   const r = await expectStructured('API异常', 'HTML 登录页返回', call('quote', { symbols: 'SH600519' }), { timeoutMs: 25000 })
   if (r) record('API异常', 'HTML 返回被分类为 waf 错误（重试耗尽后）', /\[waf\]/.test(r.error || ''), 'error=' + r.error)
 }
 // e) 空 body → empty 重试链（含 reseed cookie）
 {
-  const sh = fakeShell((cmd) => cmd.includes(' -D - ')
-    ? { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\n' }, stderr: { text: '' } }
-    : { exitCode: 0, stdout: { text: '' }, stderr: { text: '' } })
-  const { call } = makePlugin({ shell: sh })
+  const sh = fakeFetch((url) => url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/'
+    ? { setCookie: ['xq_a_token=a; Path=/'] }
+    : { text: '' })
+  const { call } = makePlugin({ fetch: sh })
   const r = await expectStructured('API异常', '空 body（风控）', call('quote', { symbols: 'SH600519' }), { timeoutMs: 30000 })
   if (r) record('API异常', '空响应分类为 empty 且有中文提示', /\[empty\]/.test(r.error || ''), 'error=' + r.error)
-  record('API异常', 'empty 场景触发了 cookie 重新播种', sh.calls.some((c) => c.includes(' -D - ')), 'calls=' + sh.calls.length)
+  record('API异常', 'empty 场景触发了 cookie 重新播种', sh.calls.some((c) => c.url.includes('xueqiu.com/hq')), 'calls=' + sh.calls.length)
 }
 // f) cookie_expired (400016) 降级
 {
   let n = 0
-  const sh = fakeShell((cmd) => {
-    if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\nset-cookie: u=1\n' }, stderr: { text: '' } }
+  const sh = fakeFetch((url) => {
+    if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=a; Path=/', 'u=1; Path=/'] }
     n++
-    return { exitCode: 0, stdout: { text: n <= 1 ? JSON.stringify({ error_code: 400016, error_description: 'cookie过期' }) : stockJson({ items: [{ quote: { symbol: 'SH600519', current: 1 } }] }) }, stderr: { text: '' } }
+    return { text: n <= 1 ? JSON.stringify({ error_code: 400016, error_description: 'cookie过期' }) : stockJson({ items: [{ quote: { symbol: 'SH600519', current: 1 } }] }) }
   })
-  const { call } = makePlugin({ shell: sh })
+  const { call } = makePlugin({ fetch: sh })
   const r = await expectStructured('API异常', 'cookie_expired 后重试成功', call('quote', { symbols: 'SH600519' }), { timeoutMs: 25000 })
   if (r) record('API异常', '400016 重试后拿到数据', r.ok === true && r.data && r.data.list && r.data.list.length === 1, JSON.stringify(r).slice(0, 120))
 }
-// g) 挂起（shell.run 永不返回，种子与数据全部挂死）→ 闸外预播种的 race 看门狗 20s 兜底。
-//    （闸内单次 curl 挂死的 30s 看门狗由 unit.mjs U8 覆盖：种子正常、仅数据请求挂死）
+// g) 挂起（假 fetch 永不返回，种子与数据全部挂死）→ 闸外预播种的 race 看门狗 20s 兜底。
+//    （闸内单次请求挂死的 30s 看门狗由 unit.mjs U8 覆盖：种子正常、仅数据请求挂死）
 {
-  const sh = fakeShell(() => ({ __hang: true }))
-  const { call } = makePlugin({ shell: sh })
+  const sh = fakeFetch(() => ({ __hang: true }))
+  const { call } = makePlugin({ fetch: sh })
   const t0 = Date.now()
   const r = await expectStructured('API异常', '挂起 shell → 预播种 race 看门狗', call('quote', { symbols: 'SH600519' }), { timeoutMs: 40000 })
   record('API异常', 'seed_wait race 看门狗触发（接缝 300ms；生产 20s）', r && /\[seed_wait\]/.test(r.error || '') && Date.now() - t0 >= 250, 'error=' + (r && r.error) + ' 耗时=' + (Date.now() - t0) + 'ms')
 }
 // h) JSON 结构异常（顶层是数组/字符串/巨型嵌套）
 {
-  const { call } = makePlugin({ shell: fakeShell((cmd) => cmd.includes(' -D - ')
-    ? { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=a\n' }, stderr: { text: '' } }
-    : { exitCode: 0, stdout: { text: cmd.includes('stock_hot_user') ? '"just a string"' : '["array_body"]' }, stderr: { text: '' } }) })
+  const { call } = makePlugin({ fetch: fakeFetch((url) => url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/'
+    ? { setCookie: ['xq_a_token=a; Path=/'] }
+    : { text: url.includes('stock_hot_user') ? '"just a string"' : '["array_body"]' }) })
   await expectStructured('API异常', 'quote 返回数组 body', call('quote', { symbols: 'SH600519' }))
   await expectStructured('API异常', 'kol 返回字符串 body', call('kol', { symbol: 'SH600519' }))
 }
 // i) login.save 远端校验：HTML / 400016 / 挂起的对照（非挂起）
 {
-  const mk = (body) => makePlugin({ files: {}, shell: fakeShell(() => ({ exitCode: 0, stdout: { text: body }, stderr: { text: '' } })) })
+  const mk = (body) => makePlugin({ files: {}, fetch: fakeFetch(() => ({ text: body })) })
   let r = await expectStructured('API异常', 'login.save 校验返回 HTML', mk('<html>login</html>').call('login.save', { cookie: 'xq_a_token=abc; xq_id_token=' + b64jwt({ uid: 1, exp: Math.floor(Date.now() / 1000) + 9999 }) }))
   if (r) record('API异常', 'HTML 校验失败给用户可读错误', r.ok === false, 'error=' + r.error)
   r = await expectStructured('API异常', 'login.save 校验返回 400016', mk(JSON.stringify({ error_code: 400016, error_description: 'cookie 过期' })).call('login.save', { cookie: 'xq_a_token=abc' }))
@@ -287,7 +289,7 @@ function b64jwt(obj) {
 
 // ================= 7. Agent 工具层（harness.registerTool 的 6 个工具） =================
 {
-  const { toolSpecs, shell } = makePlugin()
+  const { toolSpecs } = makePlugin()
   record('工具层', '注册了 6 个 agent 工具', toolSpecs.length === 6, 'count=' + toolSpecs.length + ' names=' + toolSpecs.map((t) => t.name).join(','))
   const byName = {}
   for (const t of toolSpecs) byName[t.name] = t

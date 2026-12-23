@@ -396,27 +396,10 @@ function pickCloudPid(data) {
 // src/host/transport.js
 function makeHttp(opts) {
   opts = opts || {};
-  const now = opts.now || function() {
-    return Date.now();
-  };
   const fetchImpl = opts.fetchImpl || null;
   const UA = opts.userAgent || "";
-  let degradeUntil = 0;
-  let throwCount = 0;
-  function forceMode() {
-    try {
-      const m = typeof process !== "undefined" && process.env && process.env.XQ_TRANSPORT || "";
-      return m === "curl" || m === "fetch" ? m : "";
-    } catch (e) {
-      return "";
-    }
-  }
-  function canFetch() {
-    if (!fetchImpl) return false;
-    if (forceMode() === "curl") return false;
-    return now() >= degradeUntil;
-  }
   async function request(url, o) {
+    if (!fetchImpl) throw new Error("fetch 不可用");
     o = o || {};
     const method = /^(GET|POST)$/i.test(o.method) ? String(o.method).toUpperCase() : "GET";
     const headers = {
@@ -434,15 +417,7 @@ function makeHttp(opts) {
       if (len > 4194304) throw new Error("响应过大 (" + len + "B)");
       text = await res.text();
     } catch (e) {
-      throwCount++;
-      if (throwCount >= 3) degradeUntil = now() + 12e4;
       throw new Error("fetch 失败");
-    }
-    if (isWafHtml(text)) {
-      degradeUntil = now() + 3e5;
-      throwCount = 0;
-    } else {
-      throwCount = 0;
     }
     return text;
   }
@@ -470,12 +445,11 @@ function makeHttp(opts) {
     }
   }
   return {
-    canFetch,
     request,
     fetchSeed,
     // 观测：debug RPC 与单测用
     state: function() {
-      return { mode: canFetch() ? "fetch" : "curl-fallback", degradeUntil, throwCount };
+      return { mode: fetchImpl ? "fetch" : "unavailable" };
     }
   };
 }
@@ -488,10 +462,6 @@ return {
     const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     const BASE = "https://stock.xueqiu.com";
     const SITE = "https://www.xueqiu.com";
-    const WIN = typeof process !== "undefined" && process.platform === "win32";
-    const CURL = WIN ? "curl.exe" : "curl";
-    const NULL_DEV = WIN ? "NUL" : "/dev/null";
-    const CLIENT_BUDGET_MS = 25e3;
     const BACKOFF_BASE_MS = Number(process.env.XQ_BACKOFF_BASE_MS) || 2e3;
     const SEED_WAIT_MS = Number(process.env.XQ_SEED_WAIT_MS) || 2e4;
     const DEFAULT_WATCHLIST = ["SH600519", "SZ300750", "SZ002594", "SH601318", "00700", "AAPL"];
@@ -570,43 +540,18 @@ return {
         if (cookieSeeding) return cookieSeeding;
         if (seedDown()) return "";
       }
-      const shell = getShell();
-      if (!shell) return "";
       cookieSeeding = (async function() {
         if (!force && await loadAnonCookie()) return state.cookie;
         const seedUrls = [
           "https://xueqiu.com/hq",
           "https://www.xueqiu.com/"
         ];
-        const SEED_HDRS = " -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' -H 'Accept-Language: zh-CN,zh;q=0.9,en;q=0.8' -H 'Sec-Fetch-Dest: document' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-User: ?1' -H 'Upgrade-Insecure-Requests: 1'";
-        if (http.canFetch()) {
-          for (let i = 0; i < seedUrls.length; i++) {
-            const setCookies = await http.fetchSeed(seedUrls[i]);
-            if (!setCookies || !setCookies.length) continue;
-            const fb = parseCookiePairs(setCookies, false);
-            if (fb.seen.xq_a_token) {
-              state.seedFailedAt = 0;
-              if (!fb.seen.u) fb.pairs.push("u=" + String(Date.now()) + String(Math.floor(Math.random() * 1e6)));
-              state.cookie = fb.pairs.join("; ");
-              persistAnonCookie(state.cookie);
-              dbgEvent("seed-ok", "via-fetch cookies=" + fb.pairs.length);
-              return state.cookie;
-            }
-          }
-        }
         let seen = {};
         let pairs = [];
         for (let i = 0; i < seedUrls.length; i++) {
-          const cmd = CURL + " -s -L --compressed --max-time 8 -D - -o " + NULL_DEV + " '" + seedUrls[i] + "' -H 'User-Agent: " + UA + "'" + SEED_HDRS;
-          const spec = shell.resolve({ command: cmd, timeoutMs: 1e4, stdoutMaxBytes: 65536 });
-          let res = null;
-          try {
-            res = await runShell(shell, spec);
-          } catch (e) {
-            res = null;
-          }
-          if (!res || res.exitCode !== 0) continue;
-          const parsed = parseCookiePairs(String(res.stdout.text || "").split("\n"), true);
+          const setCookies = await http.fetchSeed(seedUrls[i]);
+          if (!setCookies || !setCookies.length) continue;
+          const parsed = parseCookiePairs(setCookies, false);
           seen = parsed.seen;
           pairs = parsed.pairs;
           if (seen.xq_a_token) break;
@@ -636,46 +581,7 @@ return {
       opts = opts || {};
       const loginUsable = login && Date.now() >= loginInvalidUntil;
       const cookie = opts.cookie !== void 0 ? opts.cookie : opts.anonymous || !loginUsable ? await ensureCookie(false) : login.cookie;
-      if (http.canFetch()) {
-        try {
-          const t02 = Date.now();
-          return await http.request(url, { method: opts.method || "GET", body: opts.body, cookie });
-        } catch (e) {
-          if (String(opts.method || "GET").toUpperCase() !== "GET") throw new Error(String(e && e.message || e));
-          const remain = Math.max(3e3, CLIENT_BUDGET_MS - (Date.now() - t0));
-          try {
-            return await curlViaShell(url, cookie, Object.assign({}, opts, { timeoutMs: remain }));
-          } catch (e2) {
-            throw new Error(String(e2 && e2.message || e2));
-          }
-        }
-      }
-      return curlViaShell(url, cookie, opts);
-    }
-    async function curlViaShell(url, cookie, opts) {
-      url = String(url).replace(/'/g, "%27");
-      const shell = getShell();
-      if (!shell) throw new Error("shell 服务不可用，无法访问雪球");
-      const timeoutMs = opts.timeoutMs || 15e3;
-      const method = /^(GET|POST)$/i.test(opts.method) ? String(opts.method).toUpperCase() : "GET";
-      let cmd = CURL + " -s -L --max-time " + Math.max(2, Math.floor((timeoutMs - 1e3) / 1e3)) + " -X " + method + " '" + url + "'";
-      cmd += " -H 'User-Agent: " + UA + "'";
-      cmd += " -H 'Referer: https://www.xueqiu.com/'";
-      cmd += " -H 'Accept: application/json'";
-      let stdin;
-      if (cookie) {
-        cmd += " -H @-";
-        stdin = "Cookie: " + sanitizeCookie(cookie) + "\n";
-      }
-      if (opts.body) {
-        cmd += " -H 'Content-Type: application/x-www-form-urlencoded' --data '" + String(opts.body).replace(/'/g, "%27") + "'";
-      }
-      const spec = shell.resolve({ command: cmd, timeoutMs, stdoutMaxBytes: 4194304, stdin });
-      const result = await runShell(shell, spec);
-      if (result.exitCode !== 0) {
-        throw new Error("curl 失败 (" + result.exitCode + ")");
-      }
-      return String(result.stdout.text || "");
+      return await http.request(url, { method: opts.method || "GET", body: opts.body, cookie, timeoutMs: opts.timeoutMs });
     }
     async function getJSON(path, params, opts) {
       opts = opts || {};
@@ -753,7 +659,7 @@ return {
         if (opts.cookie === void 0 && (anonymous || !login || Date.now() < loginInvalidUntil)) {
           await new Promise(function(resolve, reject) {
             const cancel = ctx.timeout(function() {
-              reject(new Error("[seed_wait] 预播种等待超时（shell 无响应），本次请求先报错，稍后自动重试"));
+              reject(new Error("[seed_wait] 预播种等待超时（播种链无响应），本次请求先报错，稍后自动重试"));
             }, SEED_WAIT_MS);
             ensureCookie(false).then(
               function(v) {

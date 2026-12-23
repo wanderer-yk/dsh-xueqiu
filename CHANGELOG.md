@@ -6,6 +6,9 @@
 ## 📋 更新日志
 
 
+- **1.29.2**（2026-12-23）
+  - **移除：shell+curl 兜底传输与降级窗口**（用户裁定砍掉）——传输简化为进程内 fetch 单一路径（头组合/cookie 消毒/超时/播种语义不变，播种链同样 fetch-only）。删除物：`curlViaShell`、curl 播种链（fetchSeed 唯一播种通道）、`canFetch` 选路、WAF/抛错降级窗口、`XQ_TRANSPORT` 强制开关、cookie 经 shell stdin 注入的防泄漏层（fetch 路径本以 header 传递，消毒仍由 `util.sanitizeCookie` 单一出处承担）。登录文件 chmod 600 仍走 shell 服务（保留）。已知代价：无 fetch 的宿主环境直接不可用；undici 与 curl 的 TLS 指纹差异不再有第二传输兜底（WAF 拦 fetch 时表现为诚实报错，自愈链退化为同指纹重播种）。QA 控制面同步迁移：脚本化 shell → 脚本化 fetch（`makeFakeFetch`，按 URL 匹配），离线套件经 `globalThis.fetch` 注入、绝不触真实网络；`qa/contract.mjs` 改 fetch 同步驱动；`XQ_TRANSPORT` 环境变量删除。live 顺带放宽 `search maotai` 断言（上游对拼音返回空候选，HEAD 同现，非传输回归）。全部关卡绿：offline 12/12、live 54/54、e2e 12+1skip、contract 11/11、check:fast（含生成物 drift 校验）。
+
 - **1.29.1**（2026-12-23）
   - **移除：徽章沉浸式淡出**（1.29.0 新增，用户实证后砍掉）——悬浮徽章位置本就不固定，淡出为 0.18 透明度后用户难以定位（"太淡了，不太容易找到"）；竞品 stock-bar 的淡出依附于固定顶栏，形态前提不同不能照搬。整段摘除（纯函数/CSS/接线/e2e/README），恢复常驻实心；数据时间标注保留。
   - **修复：点进个股详情整个面板消失（1.29.0 回归，发布后用户实证）**——1.29.0 的三态骨架给 useDetailData 加了 `secState` 状态，但 hook 的 return 漏了它，而 XueqiuPanel 把它传给 DetailView → `ReferenceError: secState is not defined` → 面板槽位整体崩溃。修复：hook 显式导出 + XueqiuPanel 解构。**防复发**：e2e 骨架用例曾空转通过（面板崩掉后 `.xq-skb` 计数 0 被当成"结算完成"），现补"详情必须真的渲染（`.xq-detail-name` 可见）"前置断言；另做全量标识符扫描确认无同类裸引用残留。
@@ -251,6 +254,9 @@
 
 ## Changelog (English)
 
+
+- **1.29.2** (2026-12-23)
+  - **Remove: shell+curl fallback transport and degrade windows** (user decision) — transport is now a single in-process fetch path (headers, cookie sanitization, timeouts and seeding semantics unchanged; seeding is fetch-only). Deleted: `curlViaShell`, the curl seeding chain (fetchSeed is the only seeding channel), `canFetch` routing, WAF/throw degrade windows, the `XQ_TRANSPORT` override, and the cookie-via-shell-stdin anti-leak layer (fetch passes cookies as a header; sanitization remains single-sourced in `util.sanitizeCookie`). Login-file chmod 600 still uses the shell service. Known cost: hosts without fetch fail outright; TLS-fingerprint differences between undici and curl no longer have a second transport to fall back to (a WAF block surfaces as an honest error, and the self-heal chain degrades to same-fingerprint reseeding). QA control plane migrated in lockstep: scripted shell → scripted fetch (`makeFakeFetch`, URL-substring matching); offline suites inject via `globalThis.fetch` and never touch the network; `qa/contract.mjs` now drives fetch; `XQ_TRANSPORT` removed. live also relaxes the `search maotai` assertion (upstream returns no candidates for pinyin; observed on HEAD too, not a transport regression). All gates green: offline 12/12, live 54/54, e2e 12+1 skip, contract 11/11, check:fast (incl. generated-artifact drift check).
 
 - **1.29.1** (2026-12-23)
   - **Removed: badge immersive fade** (added in 1.29.0, cut after user feedback) — a floating badge has no fixed anchor, so fading to 0.18 opacity made it effectively unfindable ("too faint, hard to locate"); stock-bar's fade leans on a fixed top bar — different premise, not portable. Fully excised (pure fn/CSS/wiring/e2e/README); the badge is back to always-solid. Data-time labeling kept.

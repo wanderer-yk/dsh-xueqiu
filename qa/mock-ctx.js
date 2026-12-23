@@ -1,7 +1,11 @@
 // QA 测试夹具：在 Node 中以受控 ctx 实例化 dynamic/host.js，不需要真实 DSH 运行时。
 // 用法见 qa/unit.mjs / qa/live.mjs
+//
+// 网络控制面（2026-12-23 随传输简化迁移）：插件为纯 fetch 单路径传输，在 apply() 时
+// 读取 globalThis.fetch。因此离线套件的注入点从「脚本化 shell」改为「脚本化 fetch」——
+// makeCtx({ fetch }) 存入 ctx，pluginApi() 在 apply 前把它装到 globalThis.fetch、
+// apply 后恢复。离线测试绝不落真实网络（默认装一个恒空响应的 fake，防漏网）。
 import { readFileSync, mkdtempSync } from 'node:fs'
-import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,10 +14,10 @@ import { join } from 'node:path'
 if (!process.env.DSH_HOME) {
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'xq-qa-home-'))
 }
-// 离线套件固定走 curl 兜底传输：注入的 shell 是各 QA 的控制面（若放行 fetch 会打真实
-// 网络且绕开全部脚本化断言）。fetch 路径由 CI 静态冒烟/E2E 真网络覆盖；传输层降级
-// 逻辑用假 fetch 单测（qa/transport.mjs）
-process.env.XQ_TRANSPORT = process.env.XQ_TRANSPORT || 'curl'
+
+// 真实 fetch 在模块加载时捕获（Node ≥18 恒存在）；live 测试经 realFetch() 取用
+const REAL_FETCH = typeof fetch !== 'undefined' ? fetch : null
+export function realFetch() { return REAL_FETCH }
 
 export function loadPlugin() {
   const src = readFileSync(new URL('../dynamic/host.js', import.meta.url), 'utf8')
@@ -29,7 +33,10 @@ export async function loadStaticPluginLoader() {
   return () => mod.default
 }
 
-// fakeShell: 可以注入脚本化响应（离线单测），或直通本机 curl（live 测试）
+// 离线兜底：恒空响应的 fake fetch（漏装脚本化 fetch 时请求得到空文本而非打真实网络）
+const BLANK_FETCH = async () => ({ text: async () => '', headers: { get: () => null, getSetCookie: () => [] } })
+
+// fakeShell 时代已结束：opts.fetch 即传输控制面（脚本化 fetch，见 fixtures.mjs makeFakeFetch）
 export function makeCtx(opts = {}) {
   const effects = []
   const injected = []
@@ -42,7 +49,6 @@ export function makeCtx(opts = {}) {
     effect(fn) { const d = fn(); effects.push(d); return d },
     inject(deps, fn) { injected.push(deps); fn(ctx) },
     get(name) {
-      if (name === 'shell') return opts.shell
       if (name === 'fs') return {
         // 绝对路径（状态稳定目录）原样返回；相对路径按工作区根拼接。
         // 绝对判定兼容 Windows 盘符（C:\…）与 POSIX（/…）：mock fs 在 windows-latest 上
@@ -53,65 +59,14 @@ export function makeCtx(opts = {}) {
         writeText: async (p, t) => { files[String(p).split(/[\\/]/).pop()] = t },
       }
       if (name === 'sandboxPolicy') return { workspaceRoot: root }
+      // shell 服务仅剩 chmod 用途（登录文件权限收紧）；离线测试需要断言 chmod 时注入
+      if (name === 'shell') return opts.shell
       return undefined
     },
-    // 测试内省
-    __files: files, __effects: effects, __injected: injected, __root: root,
+    // 测试内省；__fetch 由 pluginApi 消费（apply 前装到 globalThis.fetch）
+    __files: files, __effects: effects, __injected: injected, __root: root, __fetch: opts.fetch || null,
   }
   return ctx
-}
-
-// 真实 shell：用本机 curl 跑，shell.resolve/run 语义对齐 DSH shell 服务。
-// 平台对齐：macOS/Linux 走 /bin/bash -c；Windows 对齐 dsh-pwsh-local 执行器——
-// pwsh 7 优先，缺失回退 powershell.exe(5.1)，且每条命令前置 UTF-8 编码声明
-// （5.1 默认 OEM 代码页会把中文股票名变乱码；pwsh 7 默认 UTF-8 不受影响）。
-// XQ_FORCE_PS51=1 强制走 5.1 回退路径（CI 验证老 Win10 用户环境）。
-const IS_WIN = process.platform === 'win32'
-// 与 dsh-pwsh-local ENCODING_PREAMBLE 同款
-const ENCODING_PREAMBLE = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-function resolvePwshExe() {
-  if (process.env.XQ_FORCE_PS51) return 'powershell.exe'
-  return 'pwsh'
-}
-export function realShell() {
-  return {
-    resolve: (spec) => spec,
-    // 对齐真实 DSH v24.16 ShellExecutor：只有 resolve+execute（无 run），execute 返回句柄、result() 给前台结果。
-    // spawn 手动接管 stdio：异步 execFile 不支持 input 选项（静默忽略），而插件的数据
-    // curl 用 -H @- 从 stdin 读 Cookie 头——stdin 不关闭就永远等 EOF（终端里跑 live 挂到
-    // 超时；CI 的 step stdin 恒为 EOF 才侥幸不暴露）。真实宿主总是写完 stdin 即关，
-    // 这里对齐：有 spec.stdin 就写入，随后无条件 end()。
-    execute: async (spec) => ({
-      result: () => new Promise((resolve) => {
-        const maxBytes = spec.stdoutMaxBytes || 4 * 1024 * 1024
-        const child = IS_WIN
-          ? spawn(resolvePwshExe(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ENCODING_PREAMBLE + spec.command])
-          : spawn('/bin/bash', ['-c', spec.command])
-        // 按 Buffer 收集、结束时一次性 decode：逐块 toString 会把跨 chunk 的多字节
-        // UTF-8 字符（中文股票名）截成乱码——execFile 原实现无此问题，spawn 重写须对齐
-        const outChunks = []
-        const errChunks = []
-        let outBytes = 0
-        let timedOut = false
-        const timer = setTimeout(() => { timedOut = true; try { child.kill('SIGKILL') } catch (e) { /* ignore */ } }, spec.timeoutMs || 15000)
-        child.stdout.on('data', (d) => { if (outBytes < maxBytes) { outChunks.push(d); outBytes += d.length } })
-        child.stderr.on('data', (d) => { if (errChunks.length < 16) errChunks.push(d) })
-        child.on('error', (e) => {
-          clearTimeout(timer)
-          resolve({ exitCode: 1, stdout: { text: Buffer.concat(outChunks).toString('utf8') }, stderr: { text: String(e.message || e) } })
-        })
-        child.on('close', (code, signal) => {
-          clearTimeout(timer)
-          const exit = timedOut || (signal && code === null) ? 124 : (code === null ? 1 : code)
-          resolve({ exitCode: exit, stdout: { text: Buffer.concat(outChunks).toString('utf8') }, stderr: { text: Buffer.concat(errChunks).toString('utf8') } })
-        })
-        try {
-          if (spec.stdin != null) child.stdin.write(spec.stdin)
-          child.stdin.end()
-        } catch (e) { /* stdin 已关（罕见竞态）：进程仍会按 EOF 处理 */ }
-      }),
-    }),
-  }
 }
 
 export function pluginApi(plugin, ctx) {
@@ -122,7 +77,16 @@ export function pluginApi(plugin, ctx) {
     registerTool: () => () => {},
     defineTool: (s) => s,
   }
-  plugin.apply(ctx)
+  // 传输注入：插件在 apply() 内读取 globalThis.fetch（与生产同源）。测试结束恢复，
+  // 且绝不把 undefined 留在全局（typeof undefined 会漏判为「无 fetch」而非走注入）
+  const prev = globalThis.fetch
+  globalThis.fetch = ctx.__fetch || BLANK_FETCH
+  try {
+    plugin.apply(ctx)
+  } finally {
+    if (prev === undefined) delete globalThis.fetch
+    else globalThis.fetch = prev
+  }
   delete globalThis.harness
   return async (action, args) => handler({ action, args: args || {} })
 }

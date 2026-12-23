@@ -12,7 +12,7 @@ const FAST = [
   'qa/cache.mjs',           // TTL/容量/FIFO 淘汰（假时钟）
   'qa/client-bundle.mjs',   // 静态 client bundle eval 冒烟
   'qa/scheduler.mjs',       // 调度闸不变式（假时钟）
-  'qa/transport.mjs',       // fetch/curl 双传输与降级窗口
+  'qa/transport.mjs',       // fetch 传输（头组合/cookie 消毒/播种/超时）
   'qa/host-entry.mjs',      // 静态入口形态
 ]
 const SLOW = [

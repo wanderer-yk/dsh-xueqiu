@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 数据获取层基准：复刻 dsh-xueqiu host 的真实请求路径（登录态 → 单标的行情 → K线），
 # 输出 README「装与不装」对照表需要的真实数字。
-# 传输走 curl（与插件 fetch 失败后的 curl 兜底同款 TLS 指纹——Node fetch 会被 EdgeOne WAF 拒）。
+# 传输走 curl（独立基准进程；插件的传输已简化为进程内 fetch，本脚本仅供 README 对照测量，不镜像插件指纹）。
 # Cookie 来源：环境变量 XQ_COOKIE（与 CI live 步骤同约定）。**必须提供**：匿名播种不在此脚本
 # 模拟（播种属风控对抗链路，内嵌脚本会随上游策略漂移而腐烂；插件宿主内已实现自愈）。
 # 可复现：XQ_COOKIE='xq_a_token=...' bash scripts/benchmark.sh

@@ -1,7 +1,7 @@
 // qa/fence.mjs — webServer 分支的同源栅栏单测（离线，不设 globalThis.harness）
 // 覆盖：Host 回环校验、Origin 同源校验、1MB body 上限、非法 JSON 容错。
 import { loadPlugin, makeCtx } from './mock-ctx.js'
-import { stockJson, makeFakeShell } from './fixtures.mjs'
+import { stockJson, makeFakeFetch } from './fixtures.mjs'
 
 const results = []
 function record(name, pass, detail) {
@@ -9,24 +9,27 @@ function record(name, pass, detail) {
   console.log((pass ? '✅' : '❌') + ' ' + name + (!pass && detail ? '  >> ' + detail : ''))
 }
 
-// stockJson 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属（与 edge.mjs 同模式）
-function defaultRespond(cmd) {
-  if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
-  if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
-  return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+// stockJson 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属（与 edge.mjs 同模式）。
+// 2026-12-23 随传输简化：控制面从脚本化 shell 改为脚本化 fetch（按 URL 匹配）。
+function defaultRespond(url) {
+  if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/', 'u=123; Path=/'] }
+  if (url.includes('batch/quote')) return { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }
+  return { text: stockJson({}) }
 }
-const fakeShell = makeFakeShell
 
 // 不设 globalThis.harness → host.js 走 ctx.inject(['webServer']) 静态分支。
 // mock-ctx 的 inject 立即回调、effect 立即执行，所以 webServer 必须在 apply 前挂好。
-function makeFence(shell) {
+function makeFence(fake) {
   const plugin = loadPlugin()
-  const ctx = makeCtx({ shell: shell || fakeShell(defaultRespond) })
+  const ctx = makeCtx({ fetch: fake || makeFakeFetch(defaultRespond) })
   let captured = null
   ctx.webServer = { register: (reg) => { captured = reg; return () => {} } }
   // 静态分支同时会 inject(['tools']) 注册 agent 工具：给个空注册器避免 apply 抛错
   ctx.tools = { register: () => () => {} }
-  plugin.apply(ctx)
+  // 插件在 apply() 内读取 globalThis.fetch（与生产同源）；离线套件必须装上脚本化 fake
+  const prev = globalThis.fetch
+  globalThis.fetch = ctx.__fetch
+  try { plugin.apply(ctx) } finally { if (prev === undefined) delete globalThis.fetch; else globalThis.fetch = prev }
   if (!captured) throw new Error('未捕获到 webServer.register 的注册对象')
   return captured
 }

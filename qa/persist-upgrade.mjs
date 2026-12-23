@@ -6,7 +6,7 @@ import { readFileSync, copyFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadPlugin, makeCtx } from './mock-ctx.js'
-import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
+import { stockJson, KLINE, makeFakeFetch } from './fixtures.mjs'
 
 const results = []
 function record(name, pass, detail) {
@@ -14,20 +14,21 @@ function record(name, pass, detail) {
   console.log((pass ? '✅' : '❌') + ' ' + name + (!pass && detail ? '  >> ' + detail : ''))
 }
 
-// stockJson/KLINE/makeFakeShell 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属
-function defaultRespond(cmd) {
-  if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
-  if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
-  if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
-  if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-  if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ stock_symbol: 'SH600519' }, { stock_symbol: '00700' }] }) }, stderr: { text: '' } }
-  return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+// stockJson/KLINE/makeFakeFetch 来自 qa/fixtures.mjs；defaultRespond 响应表为本文件专属。
+// 2026-12-23 随传输简化：控制面从脚本化 shell 改为脚本化 fetch（按 URL 匹配）。
+function defaultRespond(url) {
+  if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/', 'u=123; Path=/'] }
+  if (url.includes('/chart/kline')) return { text: KLINE }
+  if (url.includes('batch/quote')) return { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }
+  if (url.includes('portfolio/list')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+  if (url.includes('portfolio/stock/list')) return { text: stockJson({ stocks: [{ stock_symbol: 'SH600519' }, { stock_symbol: '00700' }] }) }
+  return { text: stockJson({}) }
 }
-const fakeShell = (respond) => makeFakeShell(respond || defaultRespond)
+const fakeFetch = (respond) => makeFakeFetch(respond || defaultRespond)
 
-function makePlugin({ files, shell } = {}) {
+function makePlugin({ files, fetch: fake } = {}) {
   const plugin = loadPlugin()
-  const sh = shell || fakeShell()
+  const ff = fake || fakeFetch()
   const toolSpecs = []
   let handler = null
   globalThis.harness = {
@@ -35,11 +36,14 @@ function makePlugin({ files, shell } = {}) {
     registerTool: (_ctx, spec) => { toolSpecs.push(spec); return () => {} },
     defineTool: (s) => s,
   }
-  const ctx = makeCtx({ files: files ? { ...files } : {}, shell: sh })
-  plugin.apply(ctx)
+  const ctx = makeCtx({ files: files ? { ...files } : {}, fetch: ff })
+  // 插件在 apply() 内读取 globalThis.fetch（与生产同源）；离线套件必须装上脚本化 fake
+  const prev = globalThis.fetch
+  globalThis.fetch = ctx.__fetch
+  try { plugin.apply(ctx) } finally { if (prev === undefined) delete globalThis.fetch; else globalThis.fetch = prev }
   delete globalThis.harness
   const call = (action, args) => handler({ action, args: args === undefined ? {} : args })
-  return { call, shell: sh, toolSpecs, ctx }
+  return { call, fetch: ff, toolSpecs, ctx }
 }
 
 // JWT 构造（老 login 文件演练用：缺 uid/screenName 字段时回退 JWT 解码）

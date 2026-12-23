@@ -140,7 +140,7 @@ The data layer is defended in depth — safe to leave open for hours:
 | | Without the plugin (agent improvises) | With dsh-xueqiu |
 | --- | --- | --- |
 | Path | web_search results / bash page scraping + parsing | one tool call: `xueqiu_quote` / `xueqiu_kline` |
-| Measured reachability | **anonymous scraping is blocked by Xueqiu's EdgeOne WAF — no data at all** (measured same day); fallback is slow, unreliable search snippets | three channels: seed self-healing + curl fallback + login downgrade |
+| Measured reachability | **anonymous scraping is blocked by Xueqiu's EdgeOne WAF — no data at all** (measured same day); fallback is slow, unreliable search snippets | multiple layers: seed self-healing + login downgrade |
 | Measured per-step latency | multi-step search/fetch/parse, minutes | quote 46–64ms, 250-bar kline 51–69ms |
 | Model-side tokens | consume 250 raw kline bars (27KB JSON) and do the math yourself | host precomputes a summary (range change/high-low/MA5·10·20·60/stddev), estimated ~300B, read directly |
 

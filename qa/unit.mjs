@@ -1,8 +1,8 @@
-// 离线单测：mock shell，不发真实网络请求。运行: node qa/unit.mjs
+// 离线单测：脚本化 fetch，不发真实网络请求。运行: node qa/unit.mjs
 // （静态安装形态不再双跑：src/index.js 是手写两行再导出，host-entry.mjs 已断言入口形态，
 // gen-static --check 保证生成物与真源字节一致——v1.7.0 类包装层回归已结构性消失）
 import { loadPlugin, makeCtx, pluginApi } from './mock-ctx.js'
-import { stockJson, KLINE, makeFakeShell } from './fixtures.mjs'
+import { stockJson, KLINE, makeFakeFetch } from './fixtures.mjs'
 
 // 假时钟接缝（2026-12-15）：gate 看门狗 400ms（生产 30s），U8 用例从 35s 真实睡眠
 // 压到亚秒。必须在首次 loadPlugin() 之前设置——常量在插件模块加载时读取
@@ -20,36 +20,29 @@ async function rejects(fn, re, name) {
   else { fail++; console.log('  ❌ ' + name + ' (未拒绝)') }
 }
 
-// ---- 可脚本化 shell：按 URL 前缀返回响应，记录请求 ----
-function scriptShell(scripts) {
+// ---- 可脚本化 fetch：按 URL 子串返回响应，记录请求（2026-12-23 自 scriptShell 迁移）----
+function scriptFetch(scripts) {
   const calls = []
-  return {
-    calls,
-    resolve: (s) => s,
-    // 对齐真实 DSH v24.16：只有 execute（句柄+result），生产必经分支在全部断言下覆盖；
-    // 旧 run 兼容分支由本文件内联的 shell2/hungShell（仍用 run）覆盖
-    execute: async (spec) => {
-      const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || spec.command
-      calls.push({ url, at: Date.now(), cmd: spec.command, stdin: spec.stdin })
-      const hit = scripts.find((s) => url.includes(s.match))
-      const out = !hit
-        ? { exitCode: 0, stdout: { text: '' }, stderr: { text: '' } }  // 空响应
-        : hit.throws
-          ? { exitCode: 1, stdout: { text: '' }, stderr: { text: 'boom' } }
-          : { exitCode: 0, stdout: { text: typeof hit.body === 'function' ? hit.body(url, calls.length) : hit.body }, stderr: { text: '' } }
-      return { result: async () => out }
-    },
+  const fn = async (url, init) => {
+    calls.push({ url, at: Date.now(), init })
+    const hit = scripts.find((s) => url.includes(s.match))
+    if (!hit) return { text: async () => '', headers: { get: () => null, getSetCookie: () => [] } }   // 空响应
+    if (hit.throws) throw new Error('boom')
+    const text = typeof hit.body === 'function' ? hit.body(url, calls.length) : hit.body
+    return { text: async () => text || '', headers: { get: () => null, getSetCookie: () => [] } }
   }
+  fn.calls = calls
+  return fn
 }
 const WLSJ = (syms) => JSON.stringify({ symbols: syms, lastSyncAt: 0 })
 const quoteBody = (sym, cur) => JSON.stringify({ error_code: 0, data: { items: [{ market: { status_id: 1 }, quote: { symbol: sym, name: 'T', current: cur, percent: 1 } }] } })
 
 async function fresh(scripts, files) {
   const plugin = loadPlugin()
-  const shell = scripts ? scriptShell(scripts) : undefined
-  const ctx = makeCtx({ shell, files })
+  const fetch = scripts ? scriptFetch(scripts) : undefined
+  const ctx = makeCtx({ fetch, files })
   const call = await pluginApi(plugin, ctx)
-  return { call, shell, ctx }
+  return { call, shell: fetch, ctx }   // 键名保留 shell：存量断言 shell.calls 无需改动
 }
 
 console.log('== U1 调度与缓存 ==')
@@ -115,7 +108,7 @@ console.log('== U1 调度与缓存 ==')
   const { call, shell } = await fresh([{ match: 'batch/quote', body: () => (n++ === 0 ? '<!DOCTYPE html><html><head>acw_sc</head></html>' : quoteBody('SH600519', 9)) }])
   const r = await call('quote', { symbols: 'SH600519' })
   ok(r.ok && r.data.list[0].current === 9, 'WAF 挑战页自动重播种并重试成功')
-  ok(shell.calls.filter((c) => (c.cmd || '').includes('xueqiu.com/hq')).length >= 1, 'WAF 触发了 cookie 重播种')
+  ok(shell.calls.filter((c) => c.url.includes('xueqiu.com/hq')).length >= 1, 'WAF 触发了 cookie 重播种')
 }
 {
   // 重试编排出闸（P1）：waf 退避/重播种在调度闸外进行——链路进行中调度槽应为空闲。
@@ -132,13 +125,14 @@ console.log('== U1 调度与缓存 ==')
   ok(!r2.ok && /\[waf\]/.test(r2.error), '退避后重试仍 waf → 首轮外不再重播种，按 [waf] 报错')
 }
 {
-  // cookie 不进 argv：登录态请求的命令行不含 cookie 值，且使用 -H @- + spec.stdin
+  // cookie 走 header 且消毒：登录态请求的 Cookie 头含凭证、无引号/换行（注入面）
+  // （旧断言「不进命令行/-H @-」随 shell 传输删除而消失——fetch 路径本就以 header 传递）
   const { call, shell } = await fresh([{ match: 'batch/quote', body: quoteBody('SH600519', 1) }], { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=SECRET_TOKEN_9f; u=42' }) })
   await call('watchlist.get', {})   // 触发 loadLogin 就绪（actQuote 不主动加载登录态）
   await call('quote', { symbols: 'SH600519' })
   const dataCmds = shell.calls.filter((c) => c.url.includes('batch/quote'))
-  ok(dataCmds.every((c) => !c.cmd.includes('SECRET_TOKEN_9f')), '登录 cookie 不出现在命令行（防 ps 泄漏）')
-  ok(dataCmds.every((c) => c.cmd.includes('-H @-')), 'cookie 经 stdin 注入（-H @-）')
+  ok(dataCmds.every((c) => (c.init.headers.Cookie || '').includes('SECRET_TOKEN_9f')), '登录 cookie 经 Cookie 头传递')
+  ok(dataCmds.every((c) => !/["\r\n]/.test(c.init.headers.Cookie || '')), 'Cookie 头已消毒（无引号/换行，防 header 注入）')
 }
 {
   // watchlist 200 上限：超限时 add 报错不再静默截断
@@ -209,7 +203,7 @@ console.log('== U1 调度与缓存 ==')
   const plugin = loadPlugin()
   const ctx = makeCtx({
     files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=OLDACC; u=1' }) },
-    shell: scriptShell([{ match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' }]),
+    fetch: scriptFetch([{ match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' }]),
   })
   const origGet = ctx.get.bind(ctx)
   let failWrites = false
@@ -239,7 +233,7 @@ console.log('== U1 调度与缓存 ==')
   ok(ctx.__files['.xueqiu-login.json'] && ctx.__files['.xueqiu-login.json'].includes('NEWLOGIN'), '登录文件写入')
   ok(ctx.__files['.xueqiu-login.json.bak'] && ctx.__files['.xueqiu-login.json.bak'].includes('NEWLOGIN'), '登录 .bak 伴生文件生成（saveLogin 走 stateWrite）')
   const cmds = shell.calls.filter((c) => c.url.includes('portfolio/list'))
-  ok(cmds.every((c) => !c.cmd.includes('NEWLOGIN') && (c.stdin || '').includes('Cookie: xq_a_token=NEWLOGIN')), '校验请求 cookie 走 stdin 且不进 argv')
+  ok(cmds.length >= 1 && cmds.every((c) => (c.init.headers.Cookie || '').includes('xq_a_token=NEWLOGIN')), '校验请求 cookie 走 Cookie 头')
 }
 {
   // waf 与登录态并存：带登录态遇 WAF 直接抛错不重播种（不白打播种 curl）
@@ -254,14 +248,20 @@ console.log('== U1 调度与缓存 ==')
 {
   // 登录凭证权限收紧：saveLogin 落盘后发出 chmod 600（有 shell 且 fs 提供 processPath 时）
   // 主文件与 .bak 双目标都锁死（>=2 + 显式 .bak 断言——只查 >=1 时删掉 .bak 收紧代码测试仍过）
-  const { call, shell } = await fresh([
-    { match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' },
-  ])
+  // chmod 走 shell 服务（传输已无 shell，这里注入仅记录命令的记录器）
+  const chmodCalls = []
+  const plugin = loadPlugin()
+  const ctx = makeCtx({
+    files: { '.xueqiu-watchlist.json': WLSJ(['SH600519']) },
+    fetch: scriptFetch([{ match: 'portfolio/list', body: '{"data":{"portfolios":[{"pid":-1}]}}' }]),
+    shell: { resolve: (s) => s, run: async (spec) => { chmodCalls.push(spec.command); return { exitCode: 0, stdout: { text: '' }, stderr: { text: '' } } } },
+  })
+  const call = await pluginApi(plugin, ctx)
   await call('login.save', { cookie: 'Cookie: xq_a_token=CHMODME; u=1' })
-  const chmods = shell.calls.filter((c) => /chmod 600/.test(c.cmd))
+  const chmods = chmodCalls.filter((c) => /chmod 600/.test(c))
   ok(chmods.length >= 2, '登录文件与 .bak 双双发出 chmod 600（calls=' + chmods.length + '）')
-  ok(chmods.some((c) => /\.xueqiu-login\.json'/.test(c.cmd)), 'chmod 目标含登录主文件')
-  ok(chmods.some((c) => /\.xueqiu-login\.json\.bak'/.test(c.cmd)), 'chmod 目标含登录 .bak（同内容备份不再 0644 落盘）')
+  ok(chmods.some((c) => /\.xueqiu-login\.json'/.test(c)), 'chmod 目标含登录主文件')
+  ok(chmods.some((c) => /\.xueqiu-login\.json\.bak'/.test(c)), 'chmod 目标含登录 .bak（同内容备份不再 0644 落盘）')
 }
 {
   // actQuote 截断提示：超量符号返回 truncated 计数字段
@@ -295,22 +295,14 @@ console.log('== U1 调度与缓存 ==')
   // 计数器分支无法区分"登录尝试"与"匿名尝试"（旧行为下第二次请求的登录尝试也会拿到 ok）。
   // 首请求(600519) = 登录400016 + 匿名成功 = 2 次；第二次请求换 symbol（绕开 quote TTL 缓存）：
   // 降级记忆生效 = 1 次，总 3；旧行为（无记忆，每请求先烧登录 cookie）总 4
-  const calls = []
-  const shell = {
-    calls,
-    resolve: (s) => s,
-    execute: async (spec) => {
-      const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || spec.command
-      calls.push({ url, stdin: spec.stdin })
-      const loginAttempt = Boolean(spec.stdin && spec.stdin.indexOf('xq_a_token=bad') !== -1)
-      const body = (url.indexOf('batch/quote') !== -1 && loginAttempt)
-        ? '{"error_code":400016,"error_description":"Cookie 失效"}'
-        : quoteBody('X', 7)
-      return { result: async () => ({ exitCode: 0, stdout: { text: body }, stderr: { text: '' } }) }
-    },
-  }
+  const shell = makeFakeFetch((url, init) => {
+    const loginAttempt = Boolean(init && init.headers && init.headers.Cookie && init.headers.Cookie.indexOf('xq_a_token=bad') !== -1)
+    return (url.indexOf('batch/quote') !== -1 && loginAttempt)
+      ? { text: '{"error_code":400016,"error_description":"Cookie 失效"}' }
+      : { text: quoteBody('X', 7) }
+  })
   const plugin = loadPlugin()
-  const ctx = makeCtx({ shell: shell, files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=bad' }) } })
+  const ctx = makeCtx({ fetch: shell, files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=bad' }) } })
   const call = await pluginApi(plugin, ctx)
   await call('watchlist.get', {})   // 触发 loadLogin
   const r1 = await call('quote', { symbols: 'SH600519' })   // 首个请求：登录 400016 → 降级匿名重试成功
@@ -465,15 +457,13 @@ console.log('== U7 缓存淘汰（F4）==')
 {
   // 容量上限：塞入超过 200 个不同 URL 的请求，debug 报告的 cacheKeys 应被钳在 200
   const plugin = loadPlugin()
-  // 不同 symbol 集合产生不同 URL key
-  const shell2 = { resolve: (s) => s, run: async (spec) => {
-    const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || ''
+  const shell2 = makeFakeFetch((url) => {
     const m = url.match(/symbol=([A-Za-z0-9_,]+)/)
     const syms = m ? m[1] : ''
     const n = syms.split(',').reduce((a, c) => a + c.charCodeAt(0), 0)
-    return { exitCode: 0, stdout: { text: quoteBody(syms.split(',')[0], n) }, stderr: { text: '' } }
-  } }
-  const ctx = makeCtx({ shell: shell2 })
+    return { text: quoteBody(syms.split(',')[0], n) }
+  })
+  const ctx = makeCtx({ fetch: shell2 })
   const call = await pluginApi(plugin, ctx)
   for (let i = 0; i < 230; i++) {
     const sym = 'SH6005' + String(i).padStart(3, '0')
@@ -488,24 +478,20 @@ console.log('== U7 缓存淘汰（F4）==')
 
 console.log('== U8 看门狗超时路径 ==')
 {
-  // curl 挂起：shell.run 永不返回。看门狗（测试接缝 400ms / 生产 30s）向调用方报错。
+  // fetch 挂起：假 fetch 永不返回（忽略 abort signal）。看门狗（测试接缝 400ms / 生产 30s）向调用方报错。
   // 槽位语义（并发不变式）：挂起请求诚实占槽、不再虚假释放——
-  // 旧实现超时即 rel() 会放行下一个 waiter，而"判死"的 curl 仍在飞，瞬时并发
-  // 突破上限 2；shell 层持续挂死时每 30s 泄漏一个永不结算的 curl（孤儿风暴）。
-  // 本用例断言：① 调用方 30s 收 [timeout]；② 并发 2 的另一槽仍可出数（单次
+  // 旧实现超时即 rel() 会放行下一个 waiter，而"判死"的请求仍在飞，瞬时并发
+  // 突破上限 2；传输层持续挂死时每 30s 泄漏一个永不结算的请求（孤儿风暴）。
+  // 本用例断言：① 调用方到点收 [timeout]；② 并发 2 的另一槽仍可出数（单次
   // 挂起不冻结管线）；③ 挂起槽位保持占用（running=1，修复前虚假归 0）。
   let hung = true
-  const semiHungShell = {
-    resolve: (s) => s,
-    run: (spec) => {
-      const url = (spec.command.match(/'(https:[^']+)'/) || [])[1] || ''
-      if (hung && url.includes('batch/quote')) { hung = false; return new Promise(() => {}) }   // 首个数据请求挂死
-      const text = url.includes('batch/quote') ? quoteBody('SH600519', 42) : ''
-      return Promise.resolve({ exitCode: 0, stdout: { text }, stderr: { text: '' } })
-    },
+  const semiHungFetch = (url) => {
+    if (hung && url.includes('batch/quote')) { hung = false; return new Promise(() => {}) }   // 首个数据请求挂死
+    const text = url.includes('batch/quote') ? quoteBody('SH600519', 42) : ''
+    return Promise.resolve({ text: async () => text, headers: { get: () => null, getSetCookie: () => [] } })
   }
   const plugin = loadPlugin()
-  const ctx = makeCtx({ shell: semiHungShell })
+  const ctx = makeCtx({ fetch: semiHungFetch })
   const call = await pluginApi(plugin, ctx)
   const t0 = Date.now()
   const r = await Promise.race([
@@ -545,20 +531,19 @@ console.log('== U6 RPC 分发与安全 ==')
 
 console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs 唯一保留项，2026-12-16 合并）==')
 {
-  // v1.22.8 回归（a-d + kline 白名单）：cmd 级 fakeShell 来自 qa/fixtures.mjs（支持 __throw 抛错语义）；
+  // v1.22.8 回归（a-d + kline 白名单）：URL 级 makeFakeFetch 来自 qa/fixtures.mjs（支持 __throw 抛错语义）；
   // defaultRespond 响应表为本节专属，保留在本地
-  function defaultRespond(cmd) {
-    if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc; Path=/\nset-cookie: u=123; Path=/\n' }, stderr: { text: '' } }
-    if (cmd.includes('/chart/kline')) return { exitCode: 0, stdout: { text: KLINE }, stderr: { text: '' } }
-    if (cmd.includes('batch/quote')) return { exitCode: 0, stdout: { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }, stderr: { text: '' } }
-    if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-    if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
-    return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+  function defaultRespond(url) {
+    if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/', 'u=123; Path=/'] }
+    if (url.includes('/chart/kline')) return { text: KLINE }
+    if (url.includes('batch/quote')) return { text: stockJson({ items: [{ market: { status_id: 1 }, quote: { symbol: 'SH600519', name: '贵州茅台', current: 1700, percent: 1.2 } }] }) }
+    if (url.includes('portfolio/list')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+    if (url.includes('portfolio/stock/list')) return { text: stockJson({ stocks: [] }) }
+    return { text: stockJson({}) }
   }
-  const fakeShell = makeFakeShell
-  function makeLocal({ files, shell } = {}) {
+  function makeLocal({ files, fetch: fake } = {}) {
     const plugin = loadPlugin()
-    const sh = shell || fakeShell(defaultRespond)
+    const ff = fake || makeFakeFetch(defaultRespond)
     const toolSpecs = []
     let handler = null
     globalThis.harness = {
@@ -566,11 +551,13 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
       registerTool: (_ctx, spec) => { toolSpecs.push(spec); return () => {} },
       defineTool: (s) => s,
     }
-    const ctx = makeCtx({ files: files ? { ...files } : {}, shell: sh })
-    plugin.apply(ctx)
+    const ctx = makeCtx({ files: files ? { ...files } : {}, fetch: ff })
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = ctx.__fetch
+    try { plugin.apply(ctx) } finally { if (prevFetch === undefined) delete globalThis.fetch; else globalThis.fetch = prevFetch }
     delete globalThis.harness
     const call = (action, args) => handler({ action, args: args === undefined ? {} : args })
-    return { call, shell: sh, toolSpecs, ctx }
+    return { call, fetch: ff, toolSpecs, ctx }
   }
   // a. actUiGet tab 白名单（非法值/废弃值回退 market，合法值保留）
   {
@@ -585,22 +572,22 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
     r = await call('ui.get')
     ok(r.ok === true && r.data.tab === 'hot', 'a. 合法 tab=hot 保留')
   }
-  // b. curl 失败 stderr 脱敏
+  // b. 网络抛错文案固定（不外泄 undici 内部细节）
   {
     const SENTINEL = 'LEAK_SENTINEL_x9q7'
-    const sh = fakeShell(() => ({ exitCode: 2, stdout: { text: '' }, stderr: { text: 'curl: (2) ' + SENTINEL + ' details-of-command' } }))
-    const { call } = makeLocal({ shell: sh })
+    const ff = makeFakeFetch(() => ({ __throw: SENTINEL + ' details-of-tls-error' }))
+    const { call } = makeLocal({ fetch: ff })
     const r = await call('quote', { symbols: 'SH600519' })
-    ok(r.ok === false && /curl 失败 \(2\)/.test(r.error || ''), 'b. curl 失败 error 匹配 /curl 失败 (2)/')
-    ok(!(r.error || '').includes(SENTINEL), 'b. curl 失败 error 不含 stderr 哨兵')
+    ok(r.ok === false && /\[network\] fetch 失败$/.test(r.error || ''), 'b. 网络抛错文案固定为「[network] fetch 失败」[' + String(r.error || '').slice(0, 40) + ']')
+    ok(!(r.error || '').includes(SENTINEL), 'b. 抛错 error 不含内部错误哨兵')
   }
   // c. maybeAutoSync 空云结果推进 lastSyncAt 并落盘、不清空本地
   {
-    const sh = fakeShell((cmd) => {
-      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
-      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    const sh = makeFakeFetch((url) => {
+      if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/'] }
+      if (url.includes('portfolio/list')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+      if (url.includes('portfolio/stock/list')) return { text: stockJson({ stocks: [] }) }
+      return { text: stockJson({}) }
     })
     const before = Date.now()
     const { call, ctx } = makeLocal({
@@ -608,7 +595,7 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
         '.xueqiu-watchlist.json': JSON.stringify({ symbols: ['SH600519'], lastSyncAt: 0 }),
         '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't', savedAt: before - 1000 }),
       },
-      shell: sh,
+      fetch: sh,
     })
     const r = await call('watchlist.get')
     ok(r.ok === true && Array.isArray(r.data.symbols), 'c. 空云结果 watchlist.get 正常返回')
@@ -619,19 +606,19 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
   }
   // d. cloudWatchAdd/Delete 失败（抛错/错误体）不产生 unhandledRejection、本地操作仍成功
   {
-    const sh = fakeShell((cmd) => {
-      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/stock/add.json') || cmd.includes('portfolio/stock/cancel.json')) return { __throw: 'boom portfolio write' }
-      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
-      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    const sh = makeFakeFetch((url) => {
+      if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/'] }
+      if (url.includes('portfolio/stock/add.json') || url.includes('portfolio/stock/cancel.json')) return { __throw: 'boom portfolio write' }
+      if (url.includes('portfolio/list')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+      if (url.includes('portfolio/stock/list')) return { text: stockJson({ stocks: [] }) }
+      return { text: stockJson({}) }
     })
     let leaked = null
     const onLeak = (e) => { leaked = e }
     process.on('unhandledRejection', onLeak)
     const { call } = makeLocal({
       files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't' }) },
-      shell: sh,
+      fetch: sh,
     })
     try {
       const r1 = await call('watchlist.add', { symbol: 'AAPL' })
@@ -643,19 +630,19 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
     } finally { process.off('unhandledRejection', onLeak) }
   }
   {
-    const sh = fakeShell((cmd) => {
-      if (cmd.includes(' -D - ')) return { exitCode: 0, stdout: { text: 'set-cookie: xq_a_token=abc\n' }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/stock/add.json') || cmd.includes('portfolio/stock/cancel.json')) return { exitCode: 0, stdout: { text: JSON.stringify({ error_code: 400016, error_description: 'cookie 过期' }) }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }, stderr: { text: '' } }
-      if (cmd.includes('portfolio/stock/list')) return { exitCode: 0, stdout: { text: stockJson({ stocks: [] }) }, stderr: { text: '' } }
-      return { exitCode: 0, stdout: { text: stockJson({}) }, stderr: { text: '' } }
+    const sh = makeFakeFetch((url) => {
+      if (url.includes('xueqiu.com/hq') || url === 'https://www.xueqiu.com/') return { setCookie: ['xq_a_token=abc; Path=/'] }
+      if (url.includes('portfolio/stock/add.json') || url.includes('portfolio/stock/cancel.json')) return { text: JSON.stringify({ error_code: 400016, error_description: 'cookie 过期' }) }
+      if (url.includes('portfolio/list')) return { text: stockJson({ stocks: [{ name: '全部', id: -1, pid: -1 }], stocksList: [] }) }
+      if (url.includes('portfolio/stock/list')) return { text: stockJson({ stocks: [] }) }
+      return { text: stockJson({}) }
     })
     let leaked = null
     const onLeak = (e) => { leaked = e }
     process.on('unhandledRejection', onLeak)
     const { call } = makeLocal({
       files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=tok; u=1', uid: 1, screenName: 't' }) },
-      shell: sh,
+      fetch: sh,
     })
     try {
       const r = await call('watchlist.add', { symbol: 'TSLA' })
@@ -669,11 +656,11 @@ console.log('== U9 回归合并（原 qa/regress-v1228.mjs + qa/vol-units.mjs �
   // kline 周期白名单（原 vol-units §2 唯一保留项）：URL 实证透传/兜底
   {
     const calls = []
-    const sh = {
-      resolve: (s) => s,
-      run: async (spec) => { calls.push(spec.command); return { exitCode: 0, stdout: { text: defaultRespond(spec.command) && KLINE }, stderr: { text: '' } } },
-    }
-    const { call } = makeLocal({ shell: sh })
+    const sh = makeFakeFetch((url) => {
+      calls.push(url)
+      return url.includes('/chart/kline') ? { text: KLINE } : { text: stockJson({}) }
+    })
+    const { call } = makeLocal({ fetch: sh })
     async function klineUrl(period, symbol) {
       calls.length = 0
       await call('kline', { symbol: symbol, period: period, count: 10 })

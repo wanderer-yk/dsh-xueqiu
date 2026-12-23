@@ -1,10 +1,10 @@
-// 真实数据测试：走本机 curl 直连雪球（与插件相同的请求路径）。运行: node qa/live.mjs
+// 真实数据测试：经插件同款 fetch 传输直连雪球。运行: node qa/live.mjs
 // 注意会消耗真实请求配额（约 30 个上游请求），不要高频重复跑。
 // Cookie 来源：环境变量 XQ_COOKIE（CI secret，原始 Cookie 请求头字符串，需含 xq_a_token），
 // 与 qa/contract.mjs 同源。2026-12 雪球上线 EdgeOne 风控后匿名播种链路（ensureCookie）
-// 全死（qa/probe-seed.mjs 实证：所有候选 URL 拿不到 xq_a_token），无 Cookie 的 live 跑
+// 全死（2026-12 本地实测：所有候选 URL 拿不到 xq_a_token），无 Cookie 的 live 跑
 // 必红——CI schedule 已注入 secret；本地跑建议先在面板登录生成 ~/.xueqiu-login.json。
-import { loadPlugin, makeCtx, realShell } from './mock-ctx.js'
+import { loadPlugin, makeCtx, realFetch } from './mock-ctx.js'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +44,7 @@ if (envCookie.includes('xq_a_token')) {
     }
   } catch { /* 未登录 */ }
 }
-const ctx = makeCtx({ shell: realShell(), files })
+const ctx = makeCtx({ fetch: realFetch(), files })
 console.log('cookie 来源: ' + cookieSource)
 const call = await pluginApi(plugin, ctx)
 // 预热登录态：插件请求路径的 login 是惰性闭包（仅 login.status/watchlist 同步触发
@@ -149,7 +149,10 @@ console.log('== L3 热榜/搜索/帖子 ==')
     const r = await call('search', { q })
     if (wafBlocked(r)) warnIf(true, `search "${q}" 被 EdgeOne 拦截（SITE 端点环境性封锁）`)
     else {
-      ok(r.ok && L(r).length > 0, `search "${q}" 有候选`)
+      // 2026-12-23 实测：上游对拼音 q=maotai 开始返回空候选（HEAD 同现，非传输回归）——
+      // 结构性断言（返回列表结构），命中断言只对确定有候选的 query 做
+      ok(r.ok && Array.isArray(L(r)), `search "${q}" 结构健全`)
+      if (q === '茅台') ok(L(r).length > 0, 'search 茅台 有候选')
       if (q === '600519') ok(L(r).some((it) => it.code === 'SH600519'), 'search 600519 命中 SH600519')
       if (q === 'AAPL') ok(L(r).some((it) => String(it.code).toUpperCase().includes('AAPL')), 'search AAPL 命中美股')
     }
