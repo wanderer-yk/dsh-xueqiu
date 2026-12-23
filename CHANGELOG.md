@@ -6,6 +6,16 @@
 ## 📋 更新日志
 
 
+- **1.29.0**（2026-12-23）— 主题：行情区域的形态与可信度打磨
+  - 新增：**徽章沉浸式淡出**——指针/键盘焦点离开 10s 后淡出为半透明细线，悬停/聚焦/拖拽即恢复（`prefers-reduced-motion` 下无过渡）；"常驻但不打扰"的 UI 化。
+  - 新增：**行情数据时间标注**——徽章头部显示指数行情自带时间戳（本机时区 `hh:mm:ss`，A 股口径），个股/指数悬浮提示追加各自时刻；host `quote` 输出放行 `timestamp` 字段，模型可判数据新鲜度。同一绝对时刻按查看者本地时区显示，混合市场不冒充。
+  - 新增：**详情页三态等高骨架**——财务/热议分区 load→ok|err 状态机，加载中显示与真数据同构等高的骨架（statGrid/chip 同 class），失败显示明确文案不再静默塌陷；配合既有渐进渲染，详情页不再跳高。
+  - 修复：**`triggerQuotes` 跨 hook 裸引用 ReferenceError**（366dc9e 遗留）——XueqiuPanel 轮询节奏 effect 调用了 useWatchlistData 的局部函数，面板打开超 20s 轮询 tick 必炸（控制台异常，功能面部分失效）；现由 hook 显式导出。由 e2e pageerror 哨兵在骨架功能验证中抓获。
+  - 修复：**分区合并竞态**——minute/finance/kol 响应先于报价落地时会被"detail 为 null 即放弃"的函数式更新静默丢弃；加 `secStash` 暂存（与 klineStash 同款模式），报价落地时一次性合入。
+  - 工程：**client 打包器迁 esbuild**——废除正则拼接迷你 bundler，host/client 统一语义级 bundling（`scripts/gen-client.mjs`）；拼接类作用域事故（v1.22.8 注释吞字段/TDZ、triggerQuotes 被拼接掩盖）结构性消失，为按需拆包铺路。静态冒烟 7/7 + E2E 13 用例全量实证。
+  - 兼容：**dsh 0.3.0-rc.4 实测适配**（static-smoke 7/7 + Playwright 全量绿）；e2e 修复陈旧 auth storageState 复用（cookie 名按实例随机派生，遗留必失配致全线卡 Connect 屏——本地潜伏脚枪，CI 检出干净故从未暴露）。
+  - 测试：**沉浸式阈值测试时钟接缝**（`window.__XQ_BADGE_DIM_MS__`，对齐 XQ_*_MS qa env 家族）——e2e 沉浸式用例 34s→8s，全量 3min→2.0min；E2E 扩至 13 用例（沉浸式/数据时间/骨架结算），离线 client-pure 105 断言。
+  - 文档：双语 README 增「装与不装：数据获取层实测对照」（2026-12-23 真实数字：匿名链路被 EdgeOne 拦截无法取数、quote 46-64ms、K线 250 根 51-69ms/27KB、摘要预计算省 ~99% token；复现脚本 `scripts/benchmark.sh`）与「诚实数据承诺」小节（五条可核对实现）。
 - **1.28.2**（2026-12-16）
   - 收录 1.28.1 发布后紧接的两批修复：**修复底部指数条混入自选股**（P3 轮询合并漏掉指数过滤的回归，2026-12-16 用户实证）；v1.25.0 以来四路专项复审落地（指数展示顺序修正、面板打开立即拉取、fetch/curl 双路径对称化、`./dynamic/*` 死导出清理、CI 新增 fetch 主路径每日真连对照步）。详见 1.28.1 条目"同批收录"与 commit b73971c。
 
@@ -238,6 +248,16 @@
 ## Changelog (English)
 
 
+- **1.29.0** (2026-12-23) — Theme: market-region polish & trustworthiness
+  - Added: **Badge immersive fade** — after 10s without pointer/keyboard focus the badge fades to a translucent thin line; hover/focus/drag restores it instantly (no transition under `prefers-reduced-motion`). "Always-on without distraction", made literal.
+  - Added: **Quote data-time labeling** — the badge header shows the index quotes' own timestamp (viewer-local `hh:mm:ss`, A-share scope); per-row tooltips append each symbol's own time. The host `quote` output now passes through the upstream `timestamp` field so models can judge freshness. Mixed markets never impersonate each other.
+  - Added: **Detail-page three-state equal-height skeletons** — finance/KOL sections get a load→ok|err state machine; loading shows same-class, equal-height skeleton placeholders, failures show explicit copy instead of silently collapsing. Combined with the existing progressive rendering, the detail page no longer jumps.
+  - Fixed: **`triggerQuotes` cross-hook bare reference (ReferenceError)** (leftover from 366dc9e) — XueqiuPanel's polling-cadence effect called a function local to useWatchlistData; every poll tick after 20s with the panel open threw (console error, partial breakage). The hook now exports it. Caught by the e2e pageerror sentinel during skeleton verification.
+  - Fixed: **section-merge race** — minute/finance/kol responses landing before the quote were silently dropped by the "give up when detail is null" functional update; a `secStash` (same pattern as klineStash) now merges them when the quote lands.
+  - Engineering: **client bundler migrated to esbuild** — the regex-concatenation mini bundler is gone; host/client now share semantic-level bundling (`scripts/gen-client.mjs`). Concatenation-scope accidents (v1.22.8 comment-eats-field/TDZ, triggerQuotes masked by shared scope) are structurally eliminated, paving the way for on-demand chunking. Proven by static-smoke 7/7 + all 13 e2e cases.
+  - Compatibility: **dsh 0.3.0-rc.4 verified** (static-smoke 7/7 + full Playwright green); e2e fixed stale auth storageState reuse (cookie names are per-instance random; a leftover file guarantees a mismatch and stalls everything on the Connect screen — a latent local footgun never exposed in CI).
+  - Testing: **immersive-threshold test clock seam** (`window.__XQ_BADGE_DIM_MS__`, aligned with the XQ_*_MS qa-env family) — immersive e2e case 34s→8s, full suite 3min→2.0min; E2E grown to 13 cases (immersive/data-time/skeleton settle), offline client-pure at 105 assertions.
+  - Docs: bilingual README gained a "with vs without" measured data-path comparison (2026-12-23 real numbers: anonymous chain blocked by EdgeOne WAF, quote 46–64ms, 250-bar kline 51–69ms/27KB, summary precompute saves ~99% tokens; repro via `scripts/benchmark.sh`) and an "honest-data promises" section (five source-verifiable behaviors).
 - **1.28.2** (2026-12-16)
   - Carries the two batches that landed right after 1.28.1 was published: **fixed the bottom ticker mixing in watchlist stocks** (a P3 polling-merge regression, user-reported 2026-12-16) and the full landing of the four-way v1.25.0+ review (index display order fixed, panel-open fetches immediately, fetch/curl path symmetry, dead `./dynamic/*` export removed, CI now exercises the fetch main transport daily). See the 1.28.1 entry ("Also included") and commit b73971c.
 
