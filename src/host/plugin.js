@@ -807,6 +807,9 @@ export default {
       const prev = login
       login = null
       cloudPid = null
+      // 同步健康属于旧身份：注销即清——匿名态 maybeAutoSync 早退永远不会成功清错误，
+      // 不清则已注销用户会在自选 tab 看到不属于自己的"云端自选同步失败"警告
+      syncState = { okAt: 0, error: '', failAt: 0 }
       revoked = true   // 注销哨兵：loadLogin 见此短路，杜绝读盘竞态复活
       try { await saveLogin() } catch (e) {
         // 仅当 login 仍为 null 时回滚：写盘挂起期间若并发 login.save 已切换到新身份

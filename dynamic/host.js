@@ -1144,6 +1144,7 @@ return {
       const prev = login;
       login = null;
       cloudPid = null;
+      syncState = { okAt: 0, error: "", failAt: 0 };
       revoked = true;
       try {
         await saveLogin();

@@ -442,6 +442,17 @@ const STKSJ = (syms) => JSON.stringify({ error_code: 0, data: { stocks: syms.map
   const saved = JSON.parse(ctx.__files['.xueqiu-watchlist.json'])
   ok(saved.lastSyncOkAt > 0 && !saved.lastSyncError, '成功态落盘')
 }
+{
+  // 注销清空同步健康：匿名态 maybeAutoSync 早退永远不会成功清错误，不清则
+  // 已注销用户会在自选 tab 看到不属于自己的"云端自选同步失败"警告
+  const files = { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t; u=1' }), '.xueqiu-watchlist.json': WLSJ(['SH600519']) }
+  const { call } = await fresh([{ match: 'portfolio', throws: true }], files)
+  await call('watchlist.get')   // 失败态记入 syncState
+  const out = await call('login.logout', {})
+  ok(out.ok && out.data.loggedIn === false, '注销成功')
+  const r = await call('watchlist.get')
+  ok(r.data.sync && r.data.sync.ok === true && r.data.sync.error === '' && r.data.sync.loggedIn === false, '注销后 sync 归零（匿名不带旧身份失败态）')
+}
 
 console.log('== U4 登录校验 ==')
 {

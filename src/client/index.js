@@ -1112,7 +1112,7 @@ var plugin_default = {
           setCookieInput("");
           setLoginOpen(false);
           onSynced();
-          return "登录成功" + (d && d.screenName ? "：" + d.screenName : "") + (d && d.symbols ? "，已同步云端自选 " + d.symbols.length + " 只" : "") + (d && d.persistWarning ? "（注意：登录状态写盘失败，重启后需重新登录）" : "");
+          return (login ? "Cookie 已更新" : "登录成功") + (d && d.screenName ? "：" + d.screenName : "") + (d && d.symbols ? "，已同步云端自选 " + d.symbols.length + " 只" : "") + (d && d.persistWarning ? "（注意：登录状态写盘失败，重启后需重新登录）" : "");
         });
       }
       function doLogout() {
@@ -1183,7 +1183,7 @@ var plugin_default = {
           }
           setQuotes(rows);
           setErr("");
-          const sw = watchlistRef.sync && watchlistRef.sync.error ? watchlistRef.sync : null;
+          const sw = watchlistRef.sync && watchlistRef.sync.loggedIn && watchlistRef.sync.error ? watchlistRef.sync : null;
           setSyncWarn(function(prev) {
             const a = prev ? prev.error + "@" + prev.failAt : "";
             const b = sw ? sw.error + "@" + sw.failAt : "";

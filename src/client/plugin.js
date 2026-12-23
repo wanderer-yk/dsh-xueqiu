@@ -500,7 +500,8 @@ export default {
           setLoginOpen(false)
           onSynced()
           // persistWarning：登录写盘失败（会话内有效，重启后需重新粘贴）——host 侧事件留痕，UI 显式告知
-          return '登录成功' + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') + (d && d.persistWarning ? '（注意：登录状态写盘失败，重启后需重新登录）' : '')
+          // 已登录状态下走这里是"更新 Cookie"而非首次登录，文案区分
+          return (login ? 'Cookie 已更新' : '登录成功') + ((d && d.screenName) ? '：' + d.screenName : '') + (d && d.symbols ? '，已同步云端自选 ' + d.symbols.length + ' 只' : '') + (d && d.persistWarning ? '（注意：登录状态写盘失败，重启后需重新登录）' : '')
         })
       }
       function doLogout() {
@@ -571,7 +572,8 @@ export default {
           setErr('')
           // 同步健康传播：syncWatchlist（60s）更新 watchlistRef.sync，这里转成渲染状态。
           // 以 error@failAt 为键比较，避免每轮回调都产生新对象触发无谓重渲染
-          const sw = (watchlistRef.sync && watchlistRef.sync.error) ? watchlistRef.sync : null
+          // 仅登录态显示：匿名无云端同步语义（且注销/旧文件残留的 error 不该吓到匿名用户）
+          const sw = (watchlistRef.sync && watchlistRef.sync.loggedIn && watchlistRef.sync.error) ? watchlistRef.sync : null
           setSyncWarn(function (prev) {
             const a = prev ? (prev.error + '@' + prev.failAt) : ''
             const b = sw ? (sw.error + '@' + sw.failAt) : ''

@@ -7,6 +7,8 @@
 
 
 - **1.29.2**（2026-12-23）
+  - **复审修正：注销清空同步健康**——`syncState` 属于登录身份，注销即归零；否则匿名态 `maybeAutoSync` 早退永远不会成功清错误，已注销用户会在自选 tab 看到不属于自己的同步失败警告。客户端警告条同时以 `sync.loggedIn` 门控（双保险）。新增注销归零单测。
+
   - **体验：已登录状态可直接「更新 Cookie」**——登录面板的 Cookie 输入框不再仅未登录时显示，登录态下粘贴新 Cookie 点「更新 Cookie」即完成校验→身份切换→清缓存→强制同步，同步失败场景无需「先退出再登录」绕圈（宿主 login.save 的身份切换能力此前未在面板暴露）。
 
   - **修复：Cookie 失效后云端自选静默停更无提示**（用户实证的核心痛点）——宿主 `maybeAutoSync` 成功/失败均记录同步健康（`lastSyncOkAt`/`lastSyncError`/`lastSyncFailAt`，随自选文件落盘，冷启动可见），并随 `watchlist.get` / `login.status` 以 `sync` 字段暴露。客户端两处可见信号：自选 tab 顶部琥珀色提示条「云端自选同步失败（原因）——下面显示的是本地缓存」+「重新登录」按钮（60s 对账传播，仅自选 tab 显示不全局打扰）；登录面板新增同步失败行（打开面板即刷新状态）。静默节流重试语义不变——失败仍不炸上游，只是不再无声。新增 4 条单测（失败暴露/落盘/节流窗保持/成功清空）。
@@ -260,6 +262,8 @@
 
 
 - **1.29.2** (2026-12-23)
+  - **Review fix: logout clears sync health** — `syncState` belongs to the logged-in identity and is reset on logout; otherwise the anonymous early-return in `maybeAutoSync` never clears the error and a logged-out user would see a cloud-sync-failure warning that isn't theirs. The client warning bar is additionally gated on `sync.loggedIn` (belt and braces). New unit test for the logout reset.
+
   - **UX: update the cookie directly while logged in** — the cookie input in the login panel is no longer hidden once logged in; pasting a fresh cookie and clicking "Update cookie" runs validate → switch identity → clear caches → force sync, so the sync-failure flow no longer requires a logout-first detour (the host's `login.save` identity-switch capability just wasn't exposed in the panel).
 
   - **Fix: watchlist silently stops syncing when the cookie dies, with no indication** (core user-reported pain) — the host now records sync health in `maybeAutoSync` (`lastSyncOkAt`/`lastSyncError`/`lastSyncFailAt`, persisted with the watchlist file, visible across restarts) and exposes it as a `sync` field on `watchlist.get` / `login.status`. Two client surfaces: an amber notice on the watchlist tab — "cloud watchlist sync failed (reason) — showing local cache" with a re-login button (propagated by the 60s reconcile, shown only on that tab to avoid global noise) — and a sync-failure line in the login panel (state refreshed when the panel opens). Throttled silent-retry semantics unchanged: failures still don't hammer upstream, they just stop being invisible. 4 new unit tests (failure exposure / persistence / throttle-window retention / success clears).
