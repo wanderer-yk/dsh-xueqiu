@@ -142,7 +142,7 @@ The data layer is defended in depth — safe to leave open for hours:
 | Path | web_search results / bash page scraping + parsing | one tool call: `xueqiu_quote` / `xueqiu_kline` |
 | Measured reachability | **anonymous scraping is blocked by Xueqiu's EdgeOne WAF — no data at all** (measured same day); fallback is slow, unreliable search snippets | three channels: seed self-healing + curl fallback + login downgrade |
 | Measured per-step latency | multi-step search/fetch/parse, minutes | quote 46–64ms, 250-bar kline 51–69ms |
-| Model-side tokens | consume 250 raw kline bars (27KB JSON) and do the math yourself | host precomputes a summary (range change/high-low/MA5·10·20·60/stddev), ~300B, read directly |
+| Model-side tokens | consume 250 raw kline bars (27KB JSON) and do the math yourself | host precomputes a summary (range change/high-low/MA5·10·20·60/stddev), estimated ~300B, read directly |
 
 ## Honest-data promises
 
@@ -151,7 +151,7 @@ These are not marketing lines — each is verifiable in the source (history in [
 - **Never pass old data off as live**: expired/closed-market quotes are clearly labeled; the badge header shows the quotes' own timestamp
 - **Honest fast failure**: when the anonymous chain is WAF-blocked, fail fast (`seed_blocked`) with actionable guidance instead of endless retries; failed sections show explicit copy instead of silently collapsing
 - **No fake completeness**: over-limit batch quotes return an explicit `truncated` count; invalid symbols get a placeholder row (`--`) instead of vanishing
-- **Credentials never leave this machine**: Cookie stays in local `~/.dsh` workspace files, `chmod 600` applied after write, never visible in process args (`ps`)
+- **Credentials never leave this machine**: Cookie stays in local `~/.dsh` workspace files; the login cookie gets `chmod 600` after write (the anonymous token file holds no credentials, no tightening needed), never visible in process args (`ps`)
 - **Less is more**: all polling pauses while the tab is hidden — saves your request budget and lowers risk-control pressure
 
 ## Disclaimer
