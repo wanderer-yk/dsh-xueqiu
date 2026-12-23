@@ -42,6 +42,13 @@ export default {
     const LOGIN_INVALID_COOLDOWN_MS = 300000
     let loginInvalidUntil = 0
     let cloudPid = null   // 默认自选组合 pid（首次云端操作时探测并缓存）
+    // 云端自选同步健康（2026-12-23，用户实证"Cookie 失效后自选静默停更无提示"）：
+    // maybeAutoSync 成功/失败都记录，watchlist.get / login.status 暴露给客户端，
+    // 面板据此显示"同步失败，自选为本地缓存"提示——静默降级保留，但不再是黑洞。
+    let syncState = { okAt: 0, error: '', failAt: 0 }
+    function syncInfo() {
+      return { loggedIn: !!login, ok: !syncState.error, okAt: syncState.okAt, failAt: syncState.failAt, error: syncState.error }
+    }
 
     // ---- debug 环形事件（P3）：低频关键事件留痕，debug RPC 可查（不含任何 cookie 值）。
     // 背景：host 里大量防御性静默 catch，线上排障（如 2026-10 播种被边缘拦截）只能靠猜；
@@ -539,6 +546,7 @@ export default {
             // 仅在仍是"默认占位"时采用文件值：读取在途期间的并发 add 不被旧文件覆盖
             if (watchlist.symbols.length === DEFAULT_WATCHLIST.length && watchlist.symbols.every(function (s, i) { return s === DEFAULT_WATCHLIST[i] })) {
               watchlist = { symbols: parsed.symbols.slice(0, 200), lastSyncAt: Number(parsed.lastSyncAt) || 0 }
+              syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ''), failAt: Number(parsed.lastSyncFailAt) || 0 }
             }
           }
         } catch (e) { /* 首次运行或无写权限时使用默认列表 */ }
@@ -559,7 +567,7 @@ export default {
     async function actWatchlistGet() {
       const wl = await loadWatchlist()
       await maybeAutoSync()   // 登录态：节流后台同步云端自选（云端为准）
-      return { symbols: (watchlist || wl).symbols }
+      return { symbols: (watchlist || wl).symbols, sync: syncInfo() }
     }
 
     // 后台自动同步（登录态 · 云端为准的双端统一）：
@@ -585,6 +593,8 @@ export default {
           // 空结果不镜像（接口异常/账号无自选都不该清空本地），但必须推进 lastSyncAt——
           // 否则 cookie 半失效时节流永不生效，每次 watchlist.get 都重复打上游 2 个请求
           wl.lastSyncAt = Date.now()
+          wl.lastSyncOkAt = Date.now(); wl.lastSyncError = ''; wl.lastSyncFailAt = 0
+          syncState = { okAt: wl.lastSyncOkAt, error: '', failAt: 0 }
           watchlist = wl
           await saveWatchlist()
           return { changed: false, symbols: [] }
@@ -592,9 +602,12 @@ export default {
         const cur = wl.symbols
         const changed = cur.length !== cloud.symbols.length || cloud.symbols.some(function (s, i) { return cur[i] !== s })
         if (changed) {
-          watchlist = { symbols: cloud.symbols.slice(0, 200), lastSyncAt: Date.now() }
+          watchlist = { symbols: cloud.symbols.slice(0, 200), lastSyncAt: Date.now(), lastSyncOkAt: Date.now(), lastSyncError: '', lastSyncFailAt: 0 }
+          syncState = { okAt: watchlist.lastSyncOkAt, error: '', failAt: 0 }
         } else {
           wl.lastSyncAt = Date.now()
+          wl.lastSyncOkAt = Date.now(); wl.lastSyncError = ''; wl.lastSyncFailAt = 0
+          syncState = { okAt: wl.lastSyncOkAt, error: '', failAt: 0 }
           watchlist = wl
         }
         await saveWatchlist()
@@ -604,6 +617,8 @@ export default {
         // 触发一次失败链（每次 3 个上游请求），日积月累形成无效请求风暴甚至触发 IP 风控
         try {
           wl.lastSyncAt = Date.now()
+          wl.lastSyncError = String((e && e.message) || e).slice(0, 140); wl.lastSyncFailAt = Date.now()
+          syncState = { okAt: syncState.okAt, error: wl.lastSyncError, failAt: wl.lastSyncFailAt }
           watchlist = wl
           await saveWatchlist()
         } catch (e2) { dbgEvent('sync-save-fail', String((e2 && e2.message) || e2)) /* 落盘失败不影响内存节流 */ }
@@ -732,7 +747,7 @@ export default {
         if (!uid) uid = jwt.uid || null
         if (!screenName) screenName = String(jwt.cn || jwt.screen_name || jwt.name || '')
       }
-      return { loggedIn: !expired, expired: expired, screenName: screenName, uid: uid, path: path, savedAt: lg.savedAt || null }
+      return { loggedIn: !expired, expired: expired, screenName: screenName, uid: uid, path: path, savedAt: lg.savedAt || null, sync: syncInfo() }
     }
 
     async function actLoginSave(args) {

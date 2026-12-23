@@ -34,7 +34,7 @@ export default {
     // 符号表动态求值：指数 ∪ 自选（面板打开=全部自选，关闭=前 12 只——徽章速览只需 12）。
     // 开市 20s 节拍；休市由 poll 层节流到 60s；页面隐藏暂停、回前台 5s 节流刷新、
     // in-flight 去重、卸载退订（末位退订停表）。ui 在下方定义，getSymbols 惰性求值时已就绪。
-    const watchlistRef = { symbols: [] }   // 共享流与 add/remove 共读的自选表（开合面状态走 ui store）
+    const watchlistRef = { symbols: [], sync: null }   // 共享流与 add/remove 共读的自选表（开合面状态走 ui store）；sync = 宿主同步健康
     // P3：自选表水合 + 低频对账。watchlist.get 是本地 RPC（host 云端自动同步另有
     // 10 分钟节流）。水合失败重试（apply 早期 RPC 可能早于 /xq-rpc 就绪）；符号表
     // 变化即触发共享流拉一轮（否则要等 ≤20s 的下一 tick，徽章/面板空窗）；60s 对账
@@ -43,8 +43,12 @@ export default {
       return call('watchlist.get', {}).then(function (d) {
         const wl = (d && d.symbols) || []
         const changed = wl.length !== watchlistRef.symbols.length || wl.some(function (s, i) { return watchlistRef.symbols[i] !== s })
-        if (!changed) return
+        if (!changed) {
+          watchlistRef.sync = (d && d.sync) || watchlistRef.sync   // 同步健康随对账更新（失败/恢复都要可见）
+          return
+        }
         watchlistRef.symbols = wl
+        watchlistRef.sync = (d && d.sync) || watchlistRef.sync
         try { subscribeQuotes.trigger() } catch (e) { /* 流未订阅时忽略 */ }
       }).catch(function () { /* 静默：下一轮对账重试 */ })
     }
@@ -471,6 +475,12 @@ export default {
       React.useEffect(function () {
         call('login.status', {}).then(function (d) { setLoginSt(d || { loggedIn: false }) }).catch(function () { setLoginSt({ loggedIn: false }) })
       }, [])
+      // 打开账号面板时刷新一次状态：同步健康（login.sync）随最近一次 maybeAutoSync 变化，
+      // 面板里的"云端自选同步失败"提示必须反映当下而不是挂载时的旧值
+      React.useEffect(function () {
+        if (!loginOpen) return
+        call('login.status', {}).then(function (d) { if (d) setLoginSt(d) }).catch(function () { /* 保留旧值 */ })
+      }, [loginOpen])
       // 登录三动作共用样板：置 busy → call → 成功走 okText(d)（可内联状态副作用）、失败写消息 → 收 busy
       function runLoginAction(makeCall, okText) {
         setLoginBusy(true)
@@ -519,6 +529,8 @@ export default {
     function useWatchlistData(opts) {
       const setErr = opts.setErr
       const [quotes, setQuotes] = React.useState([])
+      // 云端自选同步健康（宿主 maybeAutoSync 失败不再是黑洞）：自选 tab 顶部弱提示
+      const [syncWarn, setSyncWarn] = React.useState(null)
       // 价格闪烁：记录上一价与变化方向（symbol -> 1|-1），行渲染时挂一次性动画类
       const prevPrices = React.useRef({})
       const [flashDir, setFlashDir] = React.useState({})
@@ -557,6 +569,14 @@ export default {
           }
           setQuotes(rows)
           setErr('')
+          // 同步健康传播：syncWatchlist（60s）更新 watchlistRef.sync，这里转成渲染状态。
+          // 以 error@failAt 为键比较，避免每轮回调都产生新对象触发无谓重渲染
+          const sw = (watchlistRef.sync && watchlistRef.sync.error) ? watchlistRef.sync : null
+          setSyncWarn(function (prev) {
+            const a = prev ? (prev.error + '@' + prev.failAt) : ''
+            const b = sw ? (sw.error + '@' + sw.failAt) : ''
+            return a === b ? prev : sw
+          })
         })
       }, [])
       // 初始/手动刷新：同步自选表（共享流符号表随之更新）+ 立即触发一轮拉取。
@@ -564,6 +584,7 @@ export default {
         return call('watchlist.get', {}).then(function (wl0) {
           const wl = (wl0 && wl0.symbols) || []
           watchlistRef.symbols = wl
+          watchlistRef.sync = (wl0 && wl0.sync) || watchlistRef.sync
           setErr('')
         }).catch(function (e) { setErr(String((e && e.message) || e)) })
       }
@@ -587,6 +608,7 @@ export default {
       }
       return {
         quotes: quotes, flashDir: flashDir, indices: indices, marketOpen: marketOpen,
+        syncWarn: syncWarn,
         refreshMarket: refreshMarket, addWatch: addWatch, removeWatch: removeWatch,
         triggerQuotes: triggerQuotes   // 轮询节奏 effect 用（真源 ESM 后跨 hook 裸引用会 ReferenceError，2026-12-23 e2e 抓获）
       }
@@ -870,6 +892,9 @@ export default {
             ]),
         login && login.expired
           ? el('div', { key: 'ex', className: 'xq-login-msg xq-login-bad' }, 'Cookie 已过期，请按上面步骤重新获取')
+          : null,
+        login && login.sync && login.sync.error
+          ? el('div', { key: 'sync', className: 'xq-login-msg xq-login-bad' }, '云端自选同步失败：' + login.sync.error + '（自选显示的是本地缓存；请重新粘贴 Cookie 恢复同步）')
           : null,
         loggedIn ? null : el('textarea', {
           key: 'ta',
@@ -1221,7 +1246,7 @@ export default {
       function setTab(t) { ui.set({ tab: t }) }
 
       // ---- 数据域 hooks（顺序即 effect 执行顺序，不可条件调用）----
-      const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr: setErr })
+      const { quotes, flashDir, indices, marketOpen, syncWarn, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr: setErr })
       const { login, loginOpen, setLoginOpen, cookieInput, setCookieInput, loginBusy, loginMsg, setLoginMsg, doLogin, doLogout, doPull } = useLogin({ onSynced: refreshMarket })
       const { hot, hotMarket, pickHotMarket, news, newsMore, newsNoMore, refreshContent, loadMoreNews } = useHotNewsData({ setErr: setErr })
       const { view, detail, secState, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr: setErr })
@@ -1326,6 +1351,17 @@ export default {
       ]))
 
       const errBox = err ? el('div', { className: 'xq-err', role: 'alert' }, err) : null
+      // 云端自选同步失败弱提示（宿主记录、60s 对账传播）：自选仍按本地缓存展示，
+      // 但用户必须能看出"数据不再跟随云端"，而不是无声停更
+      const syncWarnBox = (syncWarn && tab === 'watchlist')
+        ? el('div', { className: 'xq-err', role: 'alert' }, [
+            '云端自选同步失败（' + syncWarn.error + '）——下面显示的是本地缓存。',
+            el('button', {
+              key: 'relogin', className: 'xq-btn-mini', style: { marginLeft: '6px', cursor: 'pointer' },
+              onClick: function () { setLoginOpen(true) }
+            }, '重新登录')
+          ])
+        : null
 
       let content
       if (loginOpen) {
@@ -1363,7 +1399,7 @@ export default {
       }
 
       // key 变化触发 xq-fade-in 重放：tab/详情切换有轻微淡入
-      return el('div', null, [tabs, errBox, el('div', { key: 'v-' + (loginOpen ? 'login' : (view ? 'd' : tab)), className: 'xq-view' }, content)])
+      return el('div', null, [tabs, errBox, syncWarnBox, el('div', { key: 'v-' + (loginOpen ? 'login' : (view ? 'd' : tab)), className: 'xq-view' }, content)])
     }
 
     // ---------- 嵌入式主面板（conversation.input.dock）：输入框上方一整行 ----------

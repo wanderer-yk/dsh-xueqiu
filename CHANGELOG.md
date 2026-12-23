@@ -7,6 +7,8 @@
 
 
 - **1.29.2**（2026-12-23）
+  - **修复：Cookie 失效后云端自选静默停更无提示**（用户实证的核心痛点）——宿主 `maybeAutoSync` 成功/失败均记录同步健康（`lastSyncOkAt`/`lastSyncError`/`lastSyncFailAt`，随自选文件落盘，冷启动可见），并随 `watchlist.get` / `login.status` 以 `sync` 字段暴露。客户端两处可见信号：自选 tab 顶部琥珀色提示条「云端自选同步失败（原因）——下面显示的是本地缓存」+「重新登录」按钮（60s 对账传播，仅自选 tab 显示不全局打扰）；登录面板新增同步失败行（打开面板即刷新状态）。静默节流重试语义不变——失败仍不炸上游，只是不再无声。新增 4 条单测（失败暴露/落盘/节流窗保持/成功清空）。
+
   - **移除：shell+curl 兜底传输与降级窗口**（用户裁定砍掉）——传输简化为进程内 fetch 单一路径（头组合/cookie 消毒/超时/播种语义不变，播种链同样 fetch-only）。删除物：`curlViaShell`、curl 播种链（fetchSeed 唯一播种通道）、`canFetch` 选路、WAF/抛错降级窗口、`XQ_TRANSPORT` 强制开关、cookie 经 shell stdin 注入的防泄漏层（fetch 路径本以 header 传递，消毒仍由 `util.sanitizeCookie` 单一出处承担）。登录文件 chmod 600 仍走 shell 服务（保留）。已知代价：无 fetch 的宿主环境直接不可用；undici 与 curl 的 TLS 指纹差异不再有第二传输兜底（WAF 拦 fetch 时表现为诚实报错，自愈链退化为同指纹重播种）。QA 控制面同步迁移：脚本化 shell → 脚本化 fetch（`makeFakeFetch`，按 URL 匹配），离线套件经 `globalThis.fetch` 注入、绝不触真实网络；`qa/contract.mjs` 改 fetch 同步驱动；`XQ_TRANSPORT` 环境变量删除。live 顺带放宽 `search maotai` 断言（上游对拼音返回空候选，HEAD 同现，非传输回归）。全部关卡绿：offline 12/12、live 54/54、e2e 12+1skip、contract 11/11、check:fast（含生成物 drift 校验）。
 
 - **1.29.1**（2026-12-23）
@@ -256,6 +258,8 @@
 
 
 - **1.29.2** (2026-12-23)
+  - **Fix: watchlist silently stops syncing when the cookie dies, with no indication** (core user-reported pain) — the host now records sync health in `maybeAutoSync` (`lastSyncOkAt`/`lastSyncError`/`lastSyncFailAt`, persisted with the watchlist file, visible across restarts) and exposes it as a `sync` field on `watchlist.get` / `login.status`. Two client surfaces: an amber notice on the watchlist tab — "cloud watchlist sync failed (reason) — showing local cache" with a re-login button (propagated by the 60s reconcile, shown only on that tab to avoid global noise) — and a sync-failure line in the login panel (state refreshed when the panel opens). Throttled silent-retry semantics unchanged: failures still don't hammer upstream, they just stop being invisible. 4 new unit tests (failure exposure / persistence / throttle-window retention / success clears).
+
   - **Remove: shell+curl fallback transport and degrade windows** (user decision) — transport is now a single in-process fetch path (headers, cookie sanitization, timeouts and seeding semantics unchanged; seeding is fetch-only). Deleted: `curlViaShell`, the curl seeding chain (fetchSeed is the only seeding channel), `canFetch` routing, WAF/throw degrade windows, the `XQ_TRANSPORT` override, and the cookie-via-shell-stdin anti-leak layer (fetch passes cookies as a header; sanitization remains single-sourced in `util.sanitizeCookie`). Login-file chmod 600 still uses the shell service. Known cost: hosts without fetch fail outright; TLS-fingerprint differences between undici and curl no longer have a second transport to fall back to (a WAF block surfaces as an honest error, and the self-heal chain degrades to same-fingerprint reseeding). QA control plane migrated in lockstep: scripted shell → scripted fetch (`makeFakeFetch`, URL-substring matching); offline suites inject via `globalThis.fetch` and never touch the network; `qa/contract.mjs` now drives fetch; `XQ_TRANSPORT` removed. live also relaxes the `search maotai` assertion (upstream returns no candidates for pinyin; observed on HEAD too, not a transport regression). All gates green: offline 12/12, live 54/54, e2e 12+1 skip, contract 11/11, check:fast (incl. generated-artifact drift check).
 
 - **1.29.1** (2026-12-23)

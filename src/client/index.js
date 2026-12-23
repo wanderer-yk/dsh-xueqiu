@@ -567,15 +567,19 @@ var plugin_default = {
     function el(type, props, children) {
       return React.createElement(type, props, children);
     }
-    const watchlistRef = { symbols: [] };
+    const watchlistRef = { symbols: [], sync: null };
     function syncWatchlist() {
       return call("watchlist.get", {}).then(function(d) {
         const wl = d && d.symbols || [];
         const changed = wl.length !== watchlistRef.symbols.length || wl.some(function(s, i) {
           return watchlistRef.symbols[i] !== s;
         });
-        if (!changed) return;
+        if (!changed) {
+          watchlistRef.sync = d && d.sync || watchlistRef.sync;
+          return;
+        }
         watchlistRef.symbols = wl;
+        watchlistRef.sync = d && d.sync || watchlistRef.sync;
         try {
           subscribeQuotes.trigger();
         } catch (e) {
@@ -1077,6 +1081,13 @@ var plugin_default = {
           setLoginSt({ loggedIn: false });
         });
       }, []);
+      React.useEffect(function() {
+        if (!loginOpen) return;
+        call("login.status", {}).then(function(d) {
+          if (d) setLoginSt(d);
+        }).catch(function() {
+        });
+      }, [loginOpen]);
       function runLoginAction(makeCall, okText) {
         setLoginBusy(true);
         makeCall().then(function(d) {
@@ -1138,6 +1149,7 @@ var plugin_default = {
     function useWatchlistData(opts) {
       const setErr = opts.setErr;
       const [quotes, setQuotes] = React.useState([]);
+      const [syncWarn, setSyncWarn] = React.useState(null);
       const prevPrices = React.useRef({});
       const [flashDir, setFlashDir] = React.useState({});
       const [indices, setIndices] = React.useState([]);
@@ -1171,12 +1183,19 @@ var plugin_default = {
           }
           setQuotes(rows);
           setErr("");
+          const sw = watchlistRef.sync && watchlistRef.sync.error ? watchlistRef.sync : null;
+          setSyncWarn(function(prev) {
+            const a = prev ? prev.error + "@" + prev.failAt : "";
+            const b = sw ? sw.error + "@" + sw.failAt : "";
+            return a === b ? prev : sw;
+          });
         });
       }, []);
       function refreshMarket() {
         return call("watchlist.get", {}).then(function(wl0) {
           const wl = wl0 && wl0.symbols || [];
           watchlistRef.symbols = wl;
+          watchlistRef.sync = wl0 && wl0.sync || watchlistRef.sync;
           setErr("");
         }).catch(function(e) {
           setErr(String(e && e.message || e));
@@ -1214,6 +1233,7 @@ var plugin_default = {
         flashDir,
         indices,
         marketOpen,
+        syncWarn,
         refreshMarket,
         addWatch,
         removeWatch,
@@ -1496,6 +1516,7 @@ var plugin_default = {
           ])
         ]),
         login && login.expired ? el("div", { key: "ex", className: "xq-login-msg xq-login-bad" }, "Cookie 已过期，请按上面步骤重新获取") : null,
+        login && login.sync && login.sync.error ? el("div", { key: "sync", className: "xq-login-msg xq-login-bad" }, "云端自选同步失败：" + login.sync.error + "（自选显示的是本地缓存；请重新粘贴 Cookie 恢复同步）") : null,
         loggedIn ? null : el("textarea", {
           key: "ta",
           placeholder: "粘贴 Cookie 整行，例如 xq_a_token=...; xq_id_token=...; u=...; device_id=...",
@@ -1904,7 +1925,7 @@ var plugin_default = {
       function setTab(t) {
         ui.set({ tab: t });
       }
-      const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr });
+      const { quotes, flashDir, indices, marketOpen, syncWarn, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr });
       const { login, loginOpen, setLoginOpen, cookieInput, setCookieInput, loginBusy, loginMsg, setLoginMsg, doLogin, doLogout, doPull } = useLogin({ onSynced: refreshMarket });
       const { hot, hotMarket, pickHotMarket, news, newsMore, newsNoMore, refreshContent, loadMoreNews } = useHotNewsData({ setErr });
       const { view, detail, secState, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr });
@@ -2033,6 +2054,17 @@ var plugin_default = {
         }, loading ? [el("span", { key: "s", className: "xq-refresh-spin" }, "⟳"), " 刷新中"] : "刷新")
       ]));
       const errBox = err ? el("div", { className: "xq-err", role: "alert" }, err) : null;
+      const syncWarnBox = syncWarn && tab === "watchlist" ? el("div", { className: "xq-err", role: "alert" }, [
+        "云端自选同步失败（" + syncWarn.error + "）——下面显示的是本地缓存。",
+        el("button", {
+          key: "relogin",
+          className: "xq-btn-mini",
+          style: { marginLeft: "6px", cursor: "pointer" },
+          onClick: function() {
+            setLoginOpen(true);
+          }
+        }, "重新登录")
+      ]) : null;
       let content;
       if (loginOpen) {
         content = el(LoginBox, {
@@ -2092,7 +2124,7 @@ var plugin_default = {
       } else {
         content = el(NewsTab, { news, newsMore, newsNoMore, onLoadMore: loadMoreNews });
       }
-      return el("div", null, [tabs, errBox, el("div", { key: "v-" + (loginOpen ? "login" : view ? "d" : tab), className: "xq-view" }, content)]);
+      return el("div", null, [tabs, errBox, syncWarnBox, el("div", { key: "v-" + (loginOpen ? "login" : view ? "d" : tab), className: "xq-view" }, content)]);
     }
     function DockGate() {
       const [, force] = React.useState(0);

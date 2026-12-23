@@ -415,6 +415,33 @@ const STKSJ = (syms) => JSON.stringify({ error_code: 0, data: { stocks: syms.map
   const pfCalls = shell.calls.filter((c) => c.url.includes('portfolio'))
   ok(pfCalls.length === 2, 'pull 单轮同步只打 2 个 portfolio 请求（list+stock/list，无重复） [' + pfCalls.length + ']')
 }
+{
+  // 同步健康暴露（2026-12-23，"Cookie 失效后自选静默停更无提示"修正）：
+  // maybeAutoSync 失败 → 错误记入 syncState 并随 watchlist.get.sync 暴露 + 落盘
+  const files = { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t; u=1' }), '.xueqiu-watchlist.json': WLSJ(['SH600519']) }
+  const { call, ctx } = await fresh([
+    { match: 'portfolio/list', throws: true },
+    { match: 'portfolio/stock/list', body: STKSJ(['SH600519']) },
+  ], files)
+  const r = await call('watchlist.get')
+  ok(r.data.sync && !r.data.sync.ok && /fetch 失败/.test(r.data.sync.error), '同步失败记入 sync.error 并随 watchlist.get 暴露 [' + (r.data.sync || {}).error + ']')
+  const saved = JSON.parse(ctx.__files['.xueqiu-watchlist.json'])
+  ok(saved.lastSyncError && saved.lastSyncFailAt > 0, '失败态落盘（冷启动后仍可见）')
+  const r2 = await call('watchlist.get')   // 失败时 lastSyncAt 已推进 → 节流窗内不再重试
+  ok(!r2.data.sync.ok, '节流窗内 sync 保持失败态（不误报恢复）')
+}
+{
+  // 同步成功清空失败态并记 lastSyncOkAt
+  const files = { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t; u=1' }), '.xueqiu-watchlist.json': WLSJ(['SH600519']) }
+  const { call, ctx } = await fresh([
+    { match: 'portfolio/list', body: PLSJ() },
+    { match: 'portfolio/stock/list', body: STKSJ(['SH600519']) },
+  ], files)
+  const r = await call('watchlist.get')
+  ok(r.data.sync && r.data.sync.ok === true && !r.data.sync.error, '成功同步 → sync.ok=true 且无 error')
+  const saved = JSON.parse(ctx.__files['.xueqiu-watchlist.json'])
+  ok(saved.lastSyncOkAt > 0 && !saved.lastSyncError, '成功态落盘')
+}
 
 console.log('== U4 登录校验 ==')
 {

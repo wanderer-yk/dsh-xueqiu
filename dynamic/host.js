@@ -476,6 +476,10 @@ return {
     const LOGIN_INVALID_COOLDOWN_MS = 3e5;
     let loginInvalidUntil = 0;
     let cloudPid = null;
+    let syncState = { okAt: 0, error: "", failAt: 0 };
+    function syncInfo() {
+      return { loggedIn: !!login, ok: !syncState.error, okAt: syncState.okAt, failAt: syncState.failAt, error: syncState.error };
+    }
     const dbgRing = [];
     function dbgEvent(kind, detail) {
       try {
@@ -910,6 +914,7 @@ return {
               return s === DEFAULT_WATCHLIST[i];
             })) {
               watchlist = { symbols: parsed.symbols.slice(0, 200), lastSyncAt: Number(parsed.lastSyncAt) || 0 };
+              syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ""), failAt: Number(parsed.lastSyncFailAt) || 0 };
             }
           }
         } catch (e) {
@@ -930,7 +935,7 @@ return {
     async function actWatchlistGet() {
       const wl = await loadWatchlist();
       await maybeAutoSync();
-      return { symbols: (watchlist || wl).symbols };
+      return { symbols: (watchlist || wl).symbols, sync: syncInfo() };
     }
     let syncInflight = false;
     const SYNC_INTERVAL_MS = 10 * 60 * 1e3;
@@ -945,6 +950,10 @@ return {
         const cloud = await fetchCloudWatchlist();
         if (!cloud.symbols.length) {
           wl.lastSyncAt = Date.now();
+          wl.lastSyncOkAt = Date.now();
+          wl.lastSyncError = "";
+          wl.lastSyncFailAt = 0;
+          syncState = { okAt: wl.lastSyncOkAt, error: "", failAt: 0 };
           watchlist = wl;
           await saveWatchlist();
           return { changed: false, symbols: [] };
@@ -954,9 +963,14 @@ return {
           return cur[i] !== s;
         });
         if (changed) {
-          watchlist = { symbols: cloud.symbols.slice(0, 200), lastSyncAt: Date.now() };
+          watchlist = { symbols: cloud.symbols.slice(0, 200), lastSyncAt: Date.now(), lastSyncOkAt: Date.now(), lastSyncError: "", lastSyncFailAt: 0 };
+          syncState = { okAt: watchlist.lastSyncOkAt, error: "", failAt: 0 };
         } else {
           wl.lastSyncAt = Date.now();
+          wl.lastSyncOkAt = Date.now();
+          wl.lastSyncError = "";
+          wl.lastSyncFailAt = 0;
+          syncState = { okAt: wl.lastSyncOkAt, error: "", failAt: 0 };
           watchlist = wl;
         }
         await saveWatchlist();
@@ -964,6 +978,9 @@ return {
       } catch (e) {
         try {
           wl.lastSyncAt = Date.now();
+          wl.lastSyncError = String(e && e.message || e).slice(0, 140);
+          wl.lastSyncFailAt = Date.now();
+          syncState = { okAt: syncState.okAt, error: wl.lastSyncError, failAt: wl.lastSyncFailAt };
           watchlist = wl;
           await saveWatchlist();
         } catch (e2) {
@@ -1076,7 +1093,7 @@ return {
         if (!uid) uid = jwt.uid || null;
         if (!screenName) screenName = String(jwt.cn || jwt.screen_name || jwt.name || "");
       }
-      return { loggedIn: !expired, expired, screenName, uid, path, savedAt: lg.savedAt || null };
+      return { loggedIn: !expired, expired, screenName, uid, path, savedAt: lg.savedAt || null, sync: syncInfo() };
     }
     async function actLoginSave(args) {
       const cookie = cleanCookieInput(args.cookie);
