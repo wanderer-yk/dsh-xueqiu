@@ -1,0 +1,46 @@
+# Trusted publishing (OIDC) 发布 workflow：tag 触发，无需长期 npm token（2026-12-23）
+# 前置：npmjs.com 包 Settings → Trusted Publisher 选 GitHub Actions，
+# 填 wanderer-yk / dsh-xueqiu / publish.yml（新建配置须 2 天内完成首次发布，否则过期）。
+name: publish
+
+on:
+  push:
+    tags: ['v*']
+
+# id-token: write 是 OIDC trusted publishing 的关键权限
+permissions:
+  id-token: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22 # trusted publishing 要求 >= 22.14
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false # 发布构建不要用缓存
+
+      - run: npm ci
+
+      # 与本地 prepublishOnly 等价：静态检查 + 语法检查 + 全量 QA
+      - run: npm run check:fast
+
+      # tag 与 package.json 版本一致性校验，防止 tag 打错
+      - name: Verify tag matches package.json version
+        run: |
+          PKG_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$PKG_VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} != package.json ${PKG_VERSION}"
+            exit 1
+          fi
+
+      # OIDC 自动认证，GitHub Actions / 公开仓库会自动生成 provenance
+      - run: npm publish

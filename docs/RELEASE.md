@@ -46,7 +46,10 @@
 
 3. **发布钩子 + CI** — `npm publish` 前自动跑 `npm run check:fast`（drift + 语法，秒级、本地不起服务）；
    重冒烟（临时 dsh web）**只在 CI** 跑：`.github/workflows/check.yml` 在 push/PR/**发版 tag** 时触发。
-   发版时序：先推 tag（CI 冒烟启动）→ 再 `npm publish`；想稳就看一眼 CI 绿灯再 publish。
+   发版时序（2026-12-23 起，trusted publishing OIDC）：推 tag 即由 `.github/workflows/publish.yml`
+   自动 `npm publish`——workflow 内先跑 `check:fast` + tag↔package.json 版本一致性校验再发布，
+   无需长期 npm token（前置：npmjs.com 包 Settings → Trusted Publisher 配置 GitHub Actions：
+   wanderer-yk / dsh-xueqiu / publish.yml）。**推 tag 前确认 HEAD CI 绿灯**，tag 一推就发出去了。
    本地想手动跑全量仍是 `npm run check` / 单跑冒烟 `npm run smoke`（可选，非必须）。
 
 ## 发布 checklist
@@ -57,9 +60,11 @@
 1. 改代码：只改 `src/{host,client}/*.js`（手写 ESM 真源，2026-10 模块化反转起取代旧 dynamic/ 直改），然后 `npm run generate` 重新生成四形态
 2. 动态模式自测（cordis define/run + 浏览器）
 3. `npm run check`（**发版人本地 strict 数据关**——CI 数据中心出口 IP 恒被雪球拦截，tag CI 只验证结构关卡 1-5/7 + 离线套件；赶时间可先 `check:fast`，但发版前必须在未被风控拦截的网络跑一次全量）
-4. 版本号 + 双语 changelog → commit → push
-5. `npm publish --registry https://registry.npmjs.org`（prepublishOnly 只跑 check:fast 秒级关卡；
-   本机默认 registry 是 npmmirror 镜像，**必须显式指定官方 registry**）
+4. 版本号 + changelog（`CHANGELOG.md`）→ commit → push；确认 HEAD CI success（`gh run list --limit 1`）
+5. tag 即发布（trusted publishing，2026-12-23 起）：`git tag -a v<X.Y.Z> -m "v<X.Y.Z> — <标题>" && git push --tags`
+   → `publish.yml` 自动跑 check:fast + 版本一致性校验后 `npm publish`（OIDC，无 token，自动 provenance）。
+   旧的手动步骤 `npm publish --registry https://registry.npmjs.org` 仅在 workflow 故障时作为兜底
+   （prepublishOnly 只跑 check:fast；本机默认 registry 是 npmmirror 镜像，兜底时**必须显式指定官方 registry**）
 6. tag + GitHub Release（**别漏**——v1.10~v1.15.2 曾只发 npm 漏建 Release，后补 12 个）：
    ```bash
    git tag -a v<X.Y.Z> -m "v<X.Y.Z> — <标题>" && git push --tags
