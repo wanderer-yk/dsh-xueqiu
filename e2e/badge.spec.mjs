@@ -239,3 +239,52 @@ test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page 
     }, { timeout: 30_000 })
     .toBe(true)
 })
+
+// ---- 数据时间标注（2026-12-22）：头部显示指数 quote 自带 time（本机时区 hh:mm:ss），个股 title 追加各自时刻 ----
+test('数据时间：头部时刻元素 + 个股悬浮提示含各自行情时间', async ({ page }) => {
+  const dt = page.locator('[data-testid=xq-datatime]')
+  // live 上游 quote 自带 time；元素出现后内容必须是 hh:mm:ss 格式
+  await expect(dt).toBeVisible({ timeout: 30_000 })
+  await expect(dt).toHaveText(/^\d{2}:\d{2}:\d{2}$/)
+
+  // 个股行 title 追加 ' · hh:mm:ss'（同一绝对时刻按本机时区）
+  const item = page.locator('[data-testid=xq-wgrid-item]').first()
+  await expect(item).toBeVisible({ timeout: 30_000 })
+  const title = await item.getAttribute('title')
+  expect(title).toMatch(/· \d{2}:\d{2}:\d{2}$/)
+})
+
+// ---- 三态等高骨架（2026-12-22）：财务/热议分区 load→ok|err，占位与真数据同构等高，不再跳高 ----
+test('详情三态：骨架占位 → 数据落位，结算后无残留骨架', async ({ page }) => {
+  const probe = await rpc(page, 'quote', { symbols: ['SH000001'] })
+  test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——行情数据断言环境豁免`)
+  const dock = await openDock(page)
+
+  // 从热榜打开一只真实个股（指数无财务/热议数据，分区会合法地不渲染，无法验证骨架）
+  await page.locator(sel.tab, { hasText: '热榜' }).click()
+  const hotRow = page.locator(sel.hotRow).first()
+  await expect(hotRow).toBeVisible({ timeout: 30_000 })
+  await hotRow.click()
+
+  // 防空转：详情必须真的渲染出来（返回按钮可见）——1.29.0 的 secState 漏出曾让面板槽位
+  // 整体崩溃，而骨架断言在空 dock 上被欺骗性满足（skb 计数 0 ≡ 结算）。此断言是那次的补丁。
+  await expect(dock.locator('.xq-detail-name')).toBeVisible({ timeout: 30_000 })
+
+  // 结算判定：详情打开后，骨架 shimmer（.xq-skb）最终必须全部消失——
+  // 换成真数据、空数据不渲染或"加载失败"文案，三态任意其一，唯独骨架不能残留
+  await expect
+    .poll(async () => {
+      const sk = await dock.locator('.xq-skb').count()
+      return sk === 0 ? 'SETTLED' : 'PENDING'
+    }, { timeout: 45_000 })
+    .toBe('SETTLED')
+
+  // 结算后若分区卡片存在，必须有真实内容或明确的失败文案（不允许空壳）
+  for (const tid of ['xq-fin-card', 'xq-kol-card']) {
+    const card = dock.locator(`[data-testid=${tid}]`)
+    if (await card.count()) {
+      const text = await card.textContent()
+      expect(text.length, tid + ' 结算后非空壳').toBeGreaterThan(0)
+    }
+  }
+})
