@@ -896,7 +896,7 @@ export default {
         login && login.sync && login.sync.error
           ? el('div', { key: 'sync', className: 'xq-login-msg xq-login-bad' }, '云端自选同步失败：' + login.sync.error + '（自选显示的是本地缓存；请重新粘贴 Cookie 恢复同步）')
           : null,
-        loggedIn ? null : el('textarea', {
+        el('textarea', {
           key: 'ta',
           placeholder: '粘贴 Cookie 整行，例如 xq_a_token=...; xq_id_token=...; u=...; device_id=...',
           value: cookieInput,
@@ -905,7 +905,15 @@ export default {
         loginMsg ? el('div', { key: 'msg', className: 'xq-login-msg ' + (loginMsg.ok ? 'xq-login-ok' : 'xq-login-bad') }, loginMsg.text) : null,
         el('div', { key: 'row', className: 'xq-login-row' }, [
           loggedIn
-            ? el('button', { key: 'pull', className: 'xq-btn', disabled: loginBusy, onClick: props.onPull }, '同步云端自选')
+            ? [
+                // 已登录也允许直接更新 Cookie（login.save 支持身份切换：校验→切换→清缓存→强制同步）——
+                // 同步失败场景不必"先退出再登录"绕一圈（2026-12-23 用户追问补齐）
+                el('button', {
+                  key: 'upd', className: 'xq-btn xq-acc-on', disabled: loginBusy || !(cookieInput && cookieInput.indexOf('xq_a_token') !== -1),
+                  onClick: props.onLogin
+                }, loginBusy ? '校验中…' : '更新 Cookie'),
+                el('button', { key: 'pull', className: 'xq-btn', disabled: loginBusy, onClick: props.onPull }, '同步云端自选'),
+              ]
             : el('button', { key: 'ok', className: 'xq-btn xq-acc-on', disabled: loginBusy, onClick: props.onLogin }, loginBusy ? '校验中…' : '登录'),
           loggedIn
             ? el('button', { key: 'out', className: 'xq-btn', disabled: loginBusy, onClick: props.onLogout }, '退出登录')
