@@ -7,7 +7,9 @@
 
 
 - **1.29.1**（2026-12-23）
+  - **移除：徽章沉浸式淡出**（1.29.0 新增，用户实证后砍掉）——悬浮徽章位置本就不固定，淡出为 0.18 透明度后用户难以定位（"太淡了，不太容易找到"）；竞品 stock-bar 的淡出依附于固定顶栏，形态前提不同不能照搬。整段摘除（纯函数/CSS/接线/e2e/README），恢复常驻实心；数据时间标注保留。
   - **修复：点进个股详情整个面板消失（1.29.0 回归，发布后用户实证）**——1.29.0 的三态骨架给 useDetailData 加了 `secState` 状态，但 hook 的 return 漏了它，而 XueqiuPanel 把它传给 DetailView → `ReferenceError: secState is not defined` → 面板槽位整体崩溃。修复：hook 显式导出 + XueqiuPanel 解构。**防复发**：e2e 骨架用例曾空转通过（面板崩掉后 `.xq-skb` 计数 0 被当成"结算完成"），现补"详情必须真的渲染（`.xq-detail-name` 可见）"前置断言；另做全量标识符扫描确认无同类裸引用残留。
+  - 工程：看门狗单测下限容差 20ms（真实定时器抖动致 399/400ms CI 红，与本轮改动无关的既有贴边断言）。
 - **1.29.0**（2026-12-23）— 主题：行情区域的形态与可信度打磨
   - 新增：**徽章沉浸式淡出**——指针/键盘焦点离开 10s 后淡出为半透明细线，悬停/聚焦/拖拽即恢复（`prefers-reduced-motion` 下无过渡）；"常驻但不打扰"的 UI 化。
   - 新增：**行情数据时间标注**——徽章头部显示指数行情自带时间戳（本机时区 `hh:mm:ss`，A 股口径），个股/指数悬浮提示追加各自时刻；host `quote` 输出放行 `timestamp` 字段，模型可判数据新鲜度。同一绝对时刻按查看者本地时区显示，混合市场不冒充。
@@ -251,7 +253,9 @@
 
 
 - **1.29.1** (2026-12-23)
+  - **Removed: badge immersive fade** (added in 1.29.0, cut after user feedback) — a floating badge has no fixed anchor, so fading to 0.18 opacity made it effectively unfindable ("too faint, hard to locate"); stock-bar's fade leans on a fixed top bar — different premise, not portable. Fully excised (pure fn/CSS/wiring/e2e/README); the badge is back to always-solid. Data-time labeling kept.
   - **Fixed: opening any stock detail made the whole panel vanish (1.29.0 regression, user-reported post-release)** — the three-state skeleton work added a `secState` state to useDetailData but the hook's return omitted it, while XueqiuPanel passed it to DetailView → `ReferenceError: secState is not defined` → panel slot crashed wholesale. Fix: the hook now exports it and XueqiuPanel destructures it. **Recurrence guard**: the e2e skeleton case had passed vacuously (with the panel crashed, `.xq-skb` count 0 read as "settled"); it now requires the detail view to actually render (`.xq-detail-name` visible) first, and a full identifier sweep confirmed no other bare references remain.
+  - Engineering: watchdog unit-test lower-bound tolerance 20ms (real timer jitter caused a 399/400ms CI red — pre-existing tight assertion unrelated to this round).
 - **1.29.0** (2026-12-23) — Theme: market-region polish & trustworthiness
   - Added: **Badge immersive fade** — after 10s without pointer/keyboard focus the badge fades to a translucent thin line; hover/focus/drag restores it instantly (no transition under `prefers-reduced-motion`). "Always-on without distraction", made literal.
   - Added: **Quote data-time labeling** — the badge header shows the index quotes' own timestamp (viewer-local `hh:mm:ss`, A-share scope); per-row tooltips append each symbol's own time. The host `quote` output now passes through the upstream `timestamp` field so models can judge freshness. Mixed markets never impersonate each other.

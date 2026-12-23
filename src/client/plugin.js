@@ -7,7 +7,7 @@
 
 import { CSS_TEXT } from './css.js'
 import { call } from './transport.js'
-import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision, klineBeginFor, mergeNewsPage, INDEX_SYMBOLS, INDEX_SET, splitQuotes, PERIOD_LABELS, badgeDimmed, BADGE_DIM_IDLE_MS, maxQuoteTime } from './pure.js'
+import { fmt, fmtPct, fmtBig, fmtVol, fmtTime, fmtDay, colorOf, viewport, pageHidden, aSession, sessionsText, sessionOpenFor, klcNormRows, klcPrecision, klineBeginFor, mergeNewsPage, INDEX_SYMBOLS, INDEX_SET, splitQuotes, PERIOD_LABELS, maxQuoteTime } from './pure.js'
 import { makeIndexPoll } from './poll.js'
 import { makeUiStore } from './ui-store.js'
 import { xqParseResult } from './parse.js'
@@ -1554,50 +1554,10 @@ export default {
         }
       }, [])
 
-      // ---- 沉浸式淡出（2026-12-22，参照 dsh-stock-bar"空闲淡出/悬停恢复"）----
-      // 决策纯函数在 pure.js（badgeDimmed，qa/client-pure.mjs 直测）；组件只管事件接线：
-      // hover/键盘焦点/拖拽任一持有即唤醒；指针离开或回前台起算 BADGE_DIM_IDLE_MS 后淡出。
-      // 淡出态保留 pointer-events（hover 即醒）与 title（悬浮提示仍可读）。
-      const [dimmed, setDimmed] = React.useState(false)
-      const imm = React.useRef({ hovered: false, focused: false, dragging: false, sinceLeaveAt: 0, timer: null })
-      function immWake() {
-        const s = imm.current
-        if (s.timer) { clearTimeout(s.timer); s.timer = null }
-        setDimmed(false)
-      }
-      function immIdleStart() {
-        const s = imm.current
-        if (s.hovered || s.focused || s.dragging) return
-        if (s.timer) clearTimeout(s.timer)
-        s.sinceLeaveAt = Date.now()
-        s.timer = setTimeout(function () { s.timer = null; setDimmed(badgeDimmed(s, Date.now())) }, BADGE_DIM_IDLE_MS)
-      }
-      function immSet(k, v) {
-        imm.current[k] = v
-        if (v) immWake()
-        else immIdleStart()
-      }
-      React.useEffect(function () {
-        immIdleStart()   // 挂载即起算：打开页面没碰徽章 10s 后淡出（淡出态 hover 即醒）
-        function onVis() {
-          if (document.hidden) return
-          // 回前台时浏览器不会为"停留原地"的指针补发 pointerenter——用 :hover 实测
-          // 悬停态同步 held 标记，避免指针明明在徽章上却被起算计时淡出
-          try { imm.current.hovered = !!(badgeRef.current && badgeRef.current.matches(':hover')) } catch (e) { /* ignore */ }
-          immIdleStart()
-        }
-        document.addEventListener('visibilitychange', onVis)
-        return function () {
-          document.removeEventListener('visibilitychange', onVis)
-          if (imm.current.timer) clearTimeout(imm.current.timer)
-        }
-      }, [])
-
       function onDown(e) {
         if (e.pointerType === 'mouse' && e.button !== 0) return
         badgeDrag = { x: e.clientX, y: e.clientY }
         badgeMoved = false
-        immSet('dragging', true)   // 拖拽持有期间不淡出
         try { e.currentTarget.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
       }
       function onMove(e) {
@@ -1625,7 +1585,6 @@ export default {
         const pos = badgeDrag ? badgeDrag.pos : null
         badgeDrag = null
         badgeMoved = false
-        immSet('dragging', false)   // 松手重起空闲计时（指针仍在元素上时 hovered 分支会拦住，不会误淡）
         try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId) } catch (err) { /* ignore */ }
         if (!moved) {
           ui.set({ open: !ui.open })
@@ -1696,7 +1655,7 @@ export default {
 
       const badgeEl = el('div', {
         ref: badgeRef,
-        className: 'xq-badge' + (dimmed ? ' xq-dim' : ''), 'data-testid': 'xq-badge',
+        className: 'xq-badge', 'data-testid': 'xq-badge',
         style: style,
         title: '点击开合行情面板 · 拖动调整位置 · 右下角 ⤡ 调宽度（双击复位）',
         role: 'button', tabIndex: 0, 'aria-label': '行情区域：点击或按回车开合面板',
@@ -1710,12 +1669,7 @@ export default {
         },
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp,
         // 触屏被系统手势抢占时只清理复位：误走 onUp 的 !moved 分支会 toggle 面板开合
-        onPointerCancel: function () { badgeDrag = null; badgeMoved = false; immSet('dragging', false) },
-        // 沉浸式：指针/键盘焦点持有即唤醒，离开起算空闲（纯决策见 pure.js badgeDimmed）
-        onPointerEnter: function () { immSet('hovered', true) },
-        onPointerLeave: function () { immSet('hovered', false) },
-        onFocus: function () { immSet('focused', true) },   // 键盘 Tab 聚焦时保持醒目（a11y：不淡出可聚焦元素）
-        onBlur: function () { immSet('focused', false) }
+        onPointerCancel: function () { badgeDrag = null; badgeMoved = false }
       }, [
         el('div', { key: 'hd', className: 'xq-badge-hd', 'data-testid': 'xq-badge-hd' }, [
           el('span', { key: 'logo' }, [el('b', { key: 'b' }, '雪球'), 'mini']),

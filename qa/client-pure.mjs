@@ -13,25 +13,13 @@ function ok(cond, name, detail) {
 }
 
 const api = { ...pure, makeIndexPoll, makeUiStore }
-const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore,badgeDimmed,maxQuoteTime'.split(',')
-ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 26 个函数')
+const NAMES = 'pad2,fmt,fmtPct,fmtBig,fmtVol,fmtTime,fmtDay,colorOf,upColor,viewport,pageHidden,sessionState,aSession,hkSession,usSession,sessionsText,sessionOpenFor,klcNormRows,klcPrecision,klineStepFor,klineBeginFor,mergeNewsPage,makeIndexPoll,makeUiStore,maxQuoteTime'.split(',')
+ok(NAMES.every((n) => typeof api[n] === 'function'), '模块直测导入全部 25 个函数')
 // 真 ESM 链接哨兵（2026-12-16 复审）：gen-static 的拼接产物共享作用域，会掩盖
 // "plugin.js import 了 pure.js 未 export 的符号"这类链接错误（INDEX_SET 曾中招）——
 // 两条断言分别在真 ESM 下把 pure.js 与整条 client 依赖链各链接一遍
 ok(api.INDEX_SET.SH000001 === true && api.INDEX_SET.SZ399001 === true && Array.isArray(api.INDEX_SYMBOLS), 'INDEX_SET/INDEX_SYMBOLS 导出可用（plugin.js import 依赖）')
 try { await import('../src/client/plugin.js'); ok(true, 'plugin.js 真 ESM 链接冒烟（依赖链全量解析）') } catch (e) { ok(false, 'plugin.js 真 ESM 链接冒烟（依赖链全量解析）', e && e.message) }
-
-console.log('== 徽章沉浸式淡出（badgeDimmed，2026-12-22）==')
-const IDLE = pure.BADGE_DIM_IDLE_MS
-ok(typeof IDLE === 'number' && IDLE >= 5000 && IDLE <= 60000, 'BADGE_DIM_IDLE_MS 是合理的毫秒数', IDLE)
-ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false, sinceLeaveAt: 0 }, IDLE) === true, '离开满阈值 → 淡出')
-ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false, sinceLeaveAt: 0 }, IDLE - 1) === false, '离开差 1ms 满阈值 → 不淡出')
-ok(pure.badgeDimmed({ hovered: true, focused: false, dragging: false, sinceLeaveAt: 0 }, IDLE * 10) === false, 'hovered 持有 → 永不淡出')
-ok(pure.badgeDimmed({ hovered: false, focused: true, dragging: false, sinceLeaveAt: 0 }, IDLE * 10) === false, '键盘焦点持有 → 永不淡出')
-ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: true, sinceLeaveAt: 0 }, IDLE * 10) === false, '拖拽持有 → 永不淡出')
-ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false }, IDLE) === false, 'sinceLeaveAt 缺失（从未离开）→ 不淡出')
-ok(pure.badgeDimmed({ hovered: false, focused: false, dragging: false, sinceLeaveAt: NaN }, IDLE) === false, 'sinceLeaveAt 非数 → 不淡出')
-ok(pure.badgeDimmed(null, IDLE) === false, '空状态 → 不淡出（防御）')
 
 console.log('== 行情数据时间（maxQuoteTime，2026-12-22）==')
 ok(pure.maxQuoteTime([{ timestamp: 100 }, { timestamp: 300 }, { timestamp: 200 }]) === 300, '取最大 time')

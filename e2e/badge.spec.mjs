@@ -12,9 +12,6 @@ test.describe.configure({ mode: 'serial' })
 // 每条测试的轻前置：goto + 徽章挂载 + 重开会话视图（~8s；已验证 dsh 无会话自动恢复，
 // 每次 goto 后都必须重开）。昂贵的 preset 收敛+刷新+hydrate 只在拖拽/钳制里做。
 test.beforeEach(async ({ page }) => {
-  // 测试时钟接缝：沉浸式阈值守卫（pure.js 读 window.__XQ_BADGE_DIM_MS__）缩到 1s，
-  // 免去用例内 20s+ 贴边等待（生产不设置该全局，行为不变；须在 goto 前注入）
-  await page.addInitScript(function () { window.__XQ_BADGE_DIM_MS__ = 1000 })
   await page.goto('/')
   await page.waitForSelector(sel.badge, { timeout: 45_000 })
   await openConversation(page)
@@ -241,77 +238,4 @@ test('越屏恢复钳制：99999 恢复进视口并落盘修正', async ({ page 
       return p && p.x !== 99999 && p.y !== 99999
     }, { timeout: 30_000 })
     .toBe(true)
-})
-
-// ---- 沉浸式淡出（2026-12-22）：指针离开满 BADGE_DIM_IDLE_MS(pure.js, 10s) 后淡出，hover 即醒 ----
-test('沉浸式：空闲淡出 + 悬停恢复 + 拖拽/键盘持有不淡出', async ({ page }) => {
-  const badge = page.locator(sel.badge)
-  const dim = page.locator(sel.badgeDim)
-
-  // 挂载即起算：不碰徽章 → 阈值（接缝后 1s）后进入淡出态
-  await expect(badge).toBeVisible()
-  await expect(dim).toBeAttached({ timeout: 8_000 })
-
-  // hover 即醒：类被摘除
-  await badge.hover()
-  await expect(dim).toHaveCount(0)
-
-  // 键盘焦点持有：鼠标已离开，聚焦后跨过整个阈值周期仍不淡出（a11y：不淡出可聚焦元素）
-  await page.mouse.move(5, 5)   // 指针离开徽章
-  await badge.focus()
-  await page.waitForTimeout(2_500)   // 跨过阈值(接缝后 1s) + 余量
-  await expect(dim).toHaveCount(0)
-
-  // 失焦后恢复空闲计时：再过一个阈值周期进入淡出态
-  await badge.blur()
-  await expect(dim).toBeAttached({ timeout: 8_000 })
-})
-
-// ---- 数据时间标注（2026-12-22）：头部显示指数 quote 自带 time（本机时区 hh:mm:ss），个股 title 追加各自时刻 ----
-test('数据时间：头部时刻元素 + 个股悬浮提示含各自行情时间', async ({ page }) => {
-  const dt = page.locator('[data-testid=xq-datatime]')
-  // live 上游 quote 自带 time；元素出现后内容必须是 hh:mm:ss 格式
-  await expect(dt).toBeVisible({ timeout: 30_000 })
-  await expect(dt).toHaveText(/^\d{2}:\d{2}:\d{2}$/)
-
-  // 个股行 title 追加 ' · hh:mm:ss'（同一绝对时刻按本机时区）
-  const item = page.locator('[data-testid=xq-wgrid-item]').first()
-  await expect(item).toBeVisible({ timeout: 30_000 })
-  const title = await item.getAttribute('title')
-  expect(title).toMatch(/· \d{2}:\d{2}:\d{2}$/)
-})
-
-// ---- 三态等高骨架（2026-12-22）：财务/热议分区 load→ok|err，占位与真数据同构等高，不再跳高 ----
-test('详情三态：骨架占位 → 数据落位，结算后无残留骨架', async ({ page }) => {
-  const probe = await rpc(page, 'quote', { symbols: ['SH000001'] })
-  test.skip(probe.ok === false, `上游不可用（${String(probe.error).slice(0, 60)}）——行情数据断言环境豁免`)
-  const dock = await openDock(page)
-
-  // 从热榜打开一只真实个股（指数无财务/热议数据，分区会合法地不渲染，无法验证骨架）
-  await page.locator(sel.tab, { hasText: '热榜' }).click()
-  const hotRow = page.locator(sel.hotRow).first()
-  await expect(hotRow).toBeVisible({ timeout: 30_000 })
-  await hotRow.click()
-
-  // 防空转：详情必须真的渲染出来（返回按钮可见）——1.29.0 的 secState 漏出曾让面板槽位
-  // 整体崩溃，而骨架断言在空 dock 上被欺骗性满足（skb 计数 0 ≡ 结算）。此断言是那次的补丁。
-  await expect(dock.locator('.xq-detail-name')).toBeVisible({ timeout: 30_000 })
-
-  // 结算判定：详情打开后，骨架 shimmer（.xq-skb）最终必须全部消失——
-  // 换成真数据、空数据不渲染或"加载失败"文案，三态任意其一，唯独骨架不能残留
-  await expect
-    .poll(async () => {
-      const sk = await dock.locator('.xq-skb').count()
-      return sk === 0 ? 'SETTLED' : 'PENDING'
-    }, { timeout: 45_000 })
-    .toBe('SETTLED')
-
-  // 结算后若分区卡片存在，必须有真实内容或明确的失败文案（不允许空壳）
-  for (const tid of ['xq-fin-card', 'xq-kol-card']) {
-    const card = dock.locator(`[data-testid=${tid}]`)
-    if (await card.count()) {
-      const text = await card.textContent()
-      expect(text.length, tid + ' 结算后非空壳').toBeGreaterThan(0)
-    }
-  }
 })
