@@ -722,31 +722,38 @@ export default {
         const pMinute = fb(call('minute', { symbol: view }))
         const pFinance = fb(call('finance', { symbol: view }))
         const pKol = fb(call('kol', { symbol: view, count: 6 }))
+        // 分区暂存（与 klineStash 同款思路）：分区响应可能早于报价落地，而合并是
+        // "detail 为 null 即放弃"的函数式更新——不暂存则先到的分区数据永久丢失
+        const secStash = {}
+        function stashMerge(k, v) {
+          secStash[k] = v
+          setDetail(function (d) { return d ? Object.assign({}, d, { [k]: v }) : d })
+        }
         pQuote.then(function (res) {
           if (!alive) return
-          setDetail({
+          setDetail(Object.assign({
             quote: (res && res.quote) || {},
             kline: klineStash.current || { rows: [] },
             minute: { items: [], last_close: null },
             finance: { list: [] },
             kol: []
-          })
+          }, secStash))
           if (!res) setErr('详情加载失败，数据可能不完整')
           // 其余部分到达后增量合并（成败都推进分区状态：err 显示"加载失败"，不再静默塌陷）
           pMinute.then(function (m) {
             if (!alive) return
             markSec('minute', m ? 'ok' : 'err')
-            if (m) setDetail(function (d) { return d ? Object.assign({}, d, { minute: m }) : d })
+            if (m) stashMerge('minute', m)
           })
           pFinance.then(function (f) {
             if (!alive) return
             markSec('finance', f ? 'ok' : 'err')
-            if (f) setDetail(function (d) { return d ? Object.assign({}, d, { finance: f }) : d })
+            if (f) stashMerge('finance', f)
           })
           pKol.then(function (k) {
             if (!alive) return
             markSec('kol', k ? 'ok' : 'err')
-            if (k) setDetail(function (d) { return d ? Object.assign({}, d, { kol: k.list || [] }) : d })
+            if (k) stashMerge('kol', k.list || [])
           })
         }).catch(function (e) {
           if (alive) setErr(String((e && e.message) || e))
@@ -962,11 +969,13 @@ export default {
       const view = props.view
       const detail = props.detail
       const sec = props.sec || {}
-      // 骨架格：与 statGrid 同 class 结构（.xq-stats/.xq-stat），占位高度天然与真数据等高
+      // 骨架格：与 statGrid 同 class 结构（.xq-stats/.xq-stat），并按真格内部布局
+      // （标签 10px 行 + 3px 间距 + 数值 13px 行）放两根条模拟两行文字——占位与真数据等高
       function statSkGrid(key, n) {
         return el('div', { key: key, className: 'xq-stats' }, Array.apply(null, Array(n)).map(function (_, i) {
           return el('div', { key: i, className: 'xq-stat' }, [
-            el('span', { key: 's', className: 'xq-skb', style: { display: 'block', width: (55 + (i * 17) % 40) + '%' } })
+            el('span', { key: 'k', className: 'xq-skb', style: { display: 'block', height: '9px', width: (55 + (i * 13) % 30) + '%', marginBottom: '3px' } }),
+            el('span', { key: 'v', className: 'xq-skb', style: { display: 'block', height: '14px', width: (75 + (i * 19) % 25) + '%' } })
           ])
         }))
       }
