@@ -129,6 +129,11 @@ export const CSS_TEXT = '\n' +
       '.xq-detail-chg{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-detail-pct{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px;}\n' +
+      '.xq-skb{height:10px;border-radius:5px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;position:relative;}\n' +
+      '.xq-skb::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(128,128,128,.18),transparent);animation:xq-shim 1.2s infinite;}\n' +
+      '@keyframes xq-shim{100%{transform:translateX(100%);}}\n' +
+      '@media (prefers-reduced-motion: reduce){.xq-skb::after{animation:none;}}\n' +
+      '.xq-sec-err{font-size:11px;color:var(--dsw-alias-label-secondary);padding:2px 0 4px;}\n' +
       '.xq-stat{background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 8px;min-width:0;}\n' +
       '.xq-stat-k{font-size:10px;color:var(--dsw-alias-label-tertiary);margin-bottom:3px;letter-spacing:.2px;}\n' +
       '.xq-stat-v{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}\n' +

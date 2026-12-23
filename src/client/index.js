@@ -152,6 +152,11 @@ const CSS_TEXT = '\n' +
       '.xq-detail-chg{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-detail-pct{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;}\n' +
       '.xq-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px;}\n' +
+      '.xq-skb{height:10px;border-radius:5px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;position:relative;}\n' +
+      '.xq-skb::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(128,128,128,.18),transparent);animation:xq-shim 1.2s infinite;}\n' +
+      '@keyframes xq-shim{100%{transform:translateX(100%);}}\n' +
+      '@media (prefers-reduced-motion: reduce){.xq-skb::after{animation:none;}}\n' +
+      '.xq-sec-err{font-size:11px;color:var(--dsw-alias-label-secondary);padding:2px 0 4px;}\n' +
       '.xq-stat{background:color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 8px;min-width:0;}\n' +
       '.xq-stat-k{font-size:10px;color:var(--dsw-alias-label-tertiary);margin-bottom:3px;letter-spacing:.2px;}\n' +
       '.xq-stat-v{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}\n' +
@@ -1313,7 +1318,8 @@ exports.default = {
       }
       return {
         quotes: quotes, flashDir: flashDir, indices: indices, marketOpen: marketOpen,
-        refreshMarket: refreshMarket, addWatch: addWatch, removeWatch: removeWatch
+        refreshMarket: refreshMarket, addWatch: addWatch, removeWatch: removeWatch,
+        triggerQuotes: triggerQuotes   // 轮询节奏 effect 用（真源 ESM 后跨 hook 裸引用会 ReferenceError，2026-12-23 e2e 抓获）
       }
     }
 
@@ -1403,6 +1409,9 @@ exports.default = {
       const setErr = opts.setErr
       const [view, setView] = React.useState(null)
       const [detail, setDetail] = React.useState(null)
+      // 分区到达状态（三态等高，2026-12-22）：minute/finance/kol 各自 load→ok|err。
+      // DetailView 据此渲染同构骨架（与真数据同 class 结构、等高）或失败提示，页面不再跳高。
+      const [secState, setSecState] = React.useState({})
       // K线到达早于详情骨架时的暂存（view 与 period 两个 effect 并行取数，避免丢数据）
       const klineStash = React.useRef(null)
       const [klinePeriod, setKlinePeriod] = React.useState('day')
@@ -1432,11 +1441,13 @@ exports.default = {
       // v1.22.10 前 klinePeriod 也在依赖里，切周期会把整个详情清空重拉 5 个接口——
       // 表现为切周期时报价/图例/周期丸闪灭 100-300ms，快速连点会丢按钮
       React.useEffect(function () {
-        if (!view) { setDetail(null); return }
+        if (!view) { setDetail(null); setSecState({}); return }
         let alive = true
         klineStash.current = null
         setDetail(null)
+        setSecState({ minute: 'load', finance: 'load', kol: 'load' })
         function fb(p) { return p.catch(function () { return null }) }
+        function markSec(k, st) { if (alive) setSecState(function (s) { return Object.assign({}, s, { [k]: st }) }) }
         // 渐进渲染：报价先上屏（K线由下方周期 effect 并行供给，到达早于骨架时走 stash），分时/财务/KOL 到达后补充
         const pQuote = fb(call('quoteDetail', { symbol: view }))
         const pMinute = fb(call('minute', { symbol: view }))
@@ -1452,10 +1463,22 @@ exports.default = {
             kol: []
           })
           if (!res) setErr('详情加载失败，数据可能不完整')
-          // 其余部分到达后增量合并
-          pMinute.then(function (m) { if (alive && m) setDetail(function (d) { return d ? Object.assign({}, d, { minute: m }) : d }) })
-          pFinance.then(function (f) { if (alive && f) setDetail(function (d) { return d ? Object.assign({}, d, { finance: f }) : d }) })
-          pKol.then(function (k) { if (alive && k) setDetail(function (d) { return d ? Object.assign({}, d, { kol: k.list || [] }) : d }) })
+          // 其余部分到达后增量合并（成败都推进分区状态：err 显示"加载失败"，不再静默塌陷）
+          pMinute.then(function (m) {
+            if (!alive) return
+            markSec('minute', m ? 'ok' : 'err')
+            if (m) setDetail(function (d) { return d ? Object.assign({}, d, { minute: m }) : d })
+          })
+          pFinance.then(function (f) {
+            if (!alive) return
+            markSec('finance', f ? 'ok' : 'err')
+            if (f) setDetail(function (d) { return d ? Object.assign({}, d, { finance: f }) : d })
+          })
+          pKol.then(function (k) {
+            if (!alive) return
+            markSec('kol', k ? 'ok' : 'err')
+            if (k) setDetail(function (d) { return d ? Object.assign({}, d, { kol: k.list || [] }) : d })
+          })
         }).catch(function (e) {
           if (alive) setErr(String((e && e.message) || e))
         })
@@ -1669,6 +1692,15 @@ exports.default = {
     function DetailView(props) {
       const view = props.view
       const detail = props.detail
+      const sec = props.sec || {}
+      // 骨架格：与 statGrid 同 class 结构（.xq-stats/.xq-stat），占位高度天然与真数据等高
+      function statSkGrid(key, n) {
+        return el('div', { key: key, className: 'xq-stats' }, Array.apply(null, Array(n)).map(function (_, i) {
+          return el('div', { key: i, className: 'xq-stat' }, [
+            el('span', { key: 's', className: 'xq-skb', style: { display: 'block', width: (55 + (i * 17) % 40) + '%' } })
+          ])
+        }))
+      }
       const klinePeriod = props.klinePeriod
       const chartMode = props.chartMode
       if (!detail) return el('div', { className: 'xq-loading' }, '加载中…')
@@ -1744,13 +1776,30 @@ exports.default = {
             ? el(KlineChart, { key: 'k' + view + klinePeriod, symbol: view, period: klinePeriod, rows: kl.rows, onNeedEarlier: props.onNeedEarlier })
             : el(MinuteChart, { key: 'm' + view, symbol: view, items: mn.items, lastClose: mn.last_close })
         ]),
-        firstFin ? el('div', { key: 'fin', className: 'xq-card' }, [
+        firstFin ? el('div', { key: 'fin', className: 'xq-card', 'data-testid': 'xq-fin-card' }, [
           el('div', { key: 't', className: 'xq-card-t' }, '财务指标 · ' + (firstFin.report_name || '')),
           statGrid('g', finStats)
+        ]) : sec.finance === 'load' ? el('div', { key: 'fin', className: 'xq-card', 'data-testid': 'xq-fin-card' }, [
+          el('div', { key: 't', className: 'xq-card-t' }, '财务指标'),
+          statSkGrid('gs', 8)
+        ]) : sec.finance === 'err' ? el('div', { key: 'fin', className: 'xq-card', 'data-testid': 'xq-fin-card' }, [
+          el('div', { key: 't', className: 'xq-card-t' }, '财务指标'),
+          el('div', { key: 'f', className: 'xq-sec-err' }, '加载失败（数据可能不完整）')
         ]) : null,
-        kolKids.length ? el('div', { key: 'kol', className: 'xq-card' }, [
+        kolKids.length ? el('div', { key: 'kol', className: 'xq-card', 'data-testid': 'xq-kol-card' }, [
           el('div', { key: 't', className: 'xq-card-t' }, '热议用户'),
           el('div', { key: 'l', className: 'xq-kol' }, kolKids)
+        ]) : sec.kol === 'load' ? el('div', { key: 'kol', className: 'xq-card', 'data-testid': 'xq-kol-card' }, [
+          el('div', { key: 't', className: 'xq-card-t' }, '热议用户'),
+          el('div', { key: 'l', className: 'xq-kol' }, [
+            el('span', { key: 'k0', className: 'xq-kol-chip' }, el('span', { className: 'xq-skb', style: { display: 'inline-block', width: '72px' } })),
+            el('span', { key: 'k1', className: 'xq-kol-chip' }, el('span', { className: 'xq-skb', style: { display: 'inline-block', width: '64px' } })),
+            el('span', { key: 'k2', className: 'xq-kol-chip' }, el('span', { className: 'xq-skb', style: { display: 'inline-block', width: '80px' } })),
+            el('span', { key: 'k3', className: 'xq-kol-chip' }, el('span', { className: 'xq-skb', style: { display: 'inline-block', width: '56px' } }))
+          ])
+        ]) : sec.kol === 'err' ? el('div', { key: 'kol', className: 'xq-card', 'data-testid': 'xq-kol-card' }, [
+          el('div', { key: 't', className: 'xq-card-t' }, '热议用户'),
+          el('div', { key: 'l', className: 'xq-sec-err' }, '加载失败（数据可能不完整）')
         ]) : null
       ])
     }
@@ -1893,7 +1942,7 @@ exports.default = {
       function setTab(t) { ui.set({ tab: t }) }
 
       // ---- 数据域 hooks（顺序即 effect 执行顺序，不可条件调用）----
-      const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch } = useWatchlistData({ setErr: setErr })
+      const { quotes, flashDir, indices, marketOpen, refreshMarket, addWatch, removeWatch, triggerQuotes } = useWatchlistData({ setErr: setErr })
       const { login, loginOpen, setLoginOpen, cookieInput, setCookieInput, loginBusy, loginMsg, setLoginMsg, doLogin, doLogout, doPull } = useLogin({ onSynced: refreshMarket })
       const { hot, hotMarket, pickHotMarket, news, newsMore, newsNoMore, refreshContent, loadMoreNews } = useHotNewsData({ setErr: setErr })
       const { view, detail, klinePeriod, setKlinePeriod, chartMode, setChartMode, openDetail, closeDetail, fetchEarlierKline } = useDetailData({ setErr: setErr })
@@ -2009,7 +2058,7 @@ exports.default = {
         })
       } else if (view) {
         content = el(DetailView, {
-          view: view, detail: detail,
+          view: view, detail: detail, sec: secState,
           klinePeriod: klinePeriod, chartMode: chartMode,
           onBack: closeDetail, onChartMode: setChartMode, onKlinePeriod: setKlinePeriod,
           onNeedEarlier: fetchEarlierKline
