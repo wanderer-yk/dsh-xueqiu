@@ -28,7 +28,11 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false # 发布构建不要用缓存
 
-      - run: npm ci
+      - name: Install pnpm
+        # 仓库锁文件是 pnpm-lock.yaml（无 package-lock.json）：npm ci 会因缺锁文件直接 usage 退出
+        run: npm i -g pnpm@10
+
+      - run: pnpm install --frozen-lockfile
 
       # 与本地 prepublishOnly 等价：静态检查 + 语法检查 + 全量 QA
       - run: npm run check:fast
