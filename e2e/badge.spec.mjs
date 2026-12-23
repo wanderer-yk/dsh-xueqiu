@@ -12,6 +12,9 @@ test.describe.configure({ mode: 'serial' })
 // 每条测试的轻前置：goto + 徽章挂载 + 重开会话视图（~8s；已验证 dsh 无会话自动恢复，
 // 每次 goto 后都必须重开）。昂贵的 preset 收敛+刷新+hydrate 只在拖拽/钳制里做。
 test.beforeEach(async ({ page }) => {
+  // 测试时钟接缝：沉浸式阈值守卫（pure.js 读 window.__XQ_BADGE_DIM_MS__）缩到 1s，
+  // 免去用例内 20s+ 贴边等待（生产不设置该全局，行为不变；须在 goto 前注入）
+  await page.addInitScript(function () { window.__XQ_BADGE_DIM_MS__ = 1000 })
   await page.goto('/')
   await page.waitForSelector(sel.badge, { timeout: 45_000 })
   await openConversation(page)
@@ -245,23 +248,23 @@ test('沉浸式：空闲淡出 + 悬停恢复 + 拖拽/键盘持有不淡出', a
   const badge = page.locator(sel.badge)
   const dim = page.locator(sel.badgeDim)
 
-  // 挂载即起算：不碰徽章 → 10s 阈值后进入淡出态（类切换发生在阈值后一拍内）
+  // 挂载即起算：不碰徽章 → 阈值（接缝后 1s）后进入淡出态
   await expect(badge).toBeVisible()
-  await expect(dim).toBeAttached({ timeout: 15_000 })
+  await expect(dim).toBeAttached({ timeout: 8_000 })
 
   // hover 即醒：类被摘除
   await badge.hover()
   await expect(dim).toHaveCount(0)
 
-  // 键盘焦点持有：鼠标已离开，Tab 聚焦后跨过整个阈值周期仍不淡出（a11y：不淡出可聚焦元素）
+  // 键盘焦点持有：鼠标已离开，聚焦后跨过整个阈值周期仍不淡出（a11y：不淡出可聚焦元素）
   await page.mouse.move(5, 5)   // 指针离开徽章
   await badge.focus()
-  await page.waitForTimeout(11_500)   // 跨过 BADGE_DIM_IDLE_MS(10s) + 过渡
+  await page.waitForTimeout(2_500)   // 跨过阈值(接缝后 1s) + 余量
   await expect(dim).toHaveCount(0)
 
   // 失焦后恢复空闲计时：再过一个阈值周期进入淡出态
   await badge.blur()
-  await expect(dim).toBeAttached({ timeout: 15_000 })
+  await expect(dim).toBeAttached({ timeout: 8_000 })
 })
 
 // ---- 数据时间标注（2026-12-22）：头部显示指数 quote 自带 time（本机时区 hh:mm:ss），个股 title 追加各自时刻 ----

@@ -463,7 +463,15 @@ const PERIOD_LABELS = { '1m': '1分', '5m': '5分', '15m': '15分', '30m': '30�
 
 // ---- 徽章沉浸式淡出（2026-12-22，参照 dsh-stock-bar"空闲淡出/悬停恢复"）----
 // 空闲阈值：指针离开（且无焦点/拖拽）持续此时长后进入淡出态；hover/焦点/拖拽任一持有即唤醒
-const BADGE_DIM_IDLE_MS = 10000
+// 测试时钟接缝（对齐 XQ_*_MS qa env 家族）：e2e 经 addInitScript 设 window.__XQ_BADGE_DIM_MS__
+// 把阈值缩到 1s，省去用例内 20s+ 的贴边等待。生产环境不会设置该全局——模块加载时一次性读取。
+var dimMs = 10000
+try {
+  if (typeof window !== 'undefined' && isFinite(Number(window.__XQ_BADGE_DIM_MS__)) && Number(window.__XQ_BADGE_DIM_MS__) > 0) {
+    dimMs = Number(window.__XQ_BADGE_DIM_MS__)
+  }
+} catch (e) { /* 非浏览器环境（qa 直测）：默认值 */ }
+const BADGE_DIM_IDLE_MS = dimMs
 
 // 纯决策：给定交互状态与当前时刻，返回徽章是否应处于淡出态。
 // sinceLeaveAt 为"最近一次失去交互持有"的时刻；undefined/非数（从未离开过）永不淡出。
