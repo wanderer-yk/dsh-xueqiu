@@ -1,27 +1,24 @@
 #!/usr/bin/env python3
 """从 src/ 手写 ESM 模块生成三个安装形态产物，并校验无 drift。
 
-单一真源约定（2026-10 模块化反转起；2026-12-15 host 打包改 esbuild）：
+单一真源约定（2026-10 模块化反转起；2026-12-15 host 打包改 esbuild；2026-12-23 client 打包改 esbuild）：
   - src/host/*.js 与 src/client/*.js 是唯一手写源（真 ESM，qa/ 可直接 import 直测）。
   - 入口：src/host/plugin.js、src/client/plugin.js（各含且仅含一个 export default {...}）。
   - 生成物（全部带 GENERATED 头，勿手改）：
       dynamic/host.js      函数体形态（return {...}，esbuild 打包）—— 动态插件安装 + qa 离线默认形态
-      dynamic/client.js    函数体形态 —— 动态插件 client
-      src/client/index.js  __ModuleLoader__ CJS 工厂 + vendored KLineChart —— 静态 client bundle
+      dynamic/client.js    函数体形态（esbuild 打包）—— 动态插件 client
+      src/client/index.js  __ModuleLoader__ CJS 工厂 + vendored KLineChart（esbuild 打包）—— 静态 client bundle
   - host 静态安装形态不生成产物：src/index.js（手写）真 ESM 再导出，宿主直接加载
     （P4 2026-12-11，v1.7.0 类"动态/静态双形态漂移"从结构上消失）。
 
-打包策略：
-  - host：esbuild（devDependency，先 pnpm install）。打包器语义级处理 import/作用域/循环依赖，
-    消灭正则文本拼接类事故（v1.22.8 注释吞字段、后置 let TDZ——均在旧拼接路径上实际发生）；
-    尾部仅做一处确定性变换：`var <entry>_default = {` → `return {` 并剥去 default 导出块。
-  - client：保留正则拼接迷你 bundler（client 的 CJS 工厂 + KLineChart vendored 结构特殊，
-    esbuild 输出形态与之不匹配）。约束（违反即 die，防患于未然）：
-    - import 必须单行具名、仅相对路径——client 的 React/host/styles、host 的运行时
-      全局由加载环境注入，不可 import（裸包名一律报错）
-    - export 仅限 function/const/let/class；export default 仅入口一份
-    - 跨模块顶层重名声明报错（拼接后共享同一作用域）
-    - import 的名字必须在依赖模块中真实声明（拼写错误当场暴露）
+打包策略（host 与 client 同一套）：
+  - esbuild（devDependency，先 pnpm install）。打包器语义级处理 import/作用域/循环依赖，
+    消灭正则文本拼接类事故（v1.22.8 注释吞字段、后置 let TDZ、triggerQuotes 跨 hook
+    裸引用被拼接作用域掩盖——均在旧拼接路径上实际发生或潜伏）；
+    尾部仅做一处确定性变换：`var <entry>_default = {` → `return {`（动态形态）或保留
+    变量并以 `exports.default = <name>` / `return { default: ... }` 收尾（静态形态），剥 default 导出块。
+  - client 的裸 `React` 是自由变量：动态形态由加载器闭包注入、静态形态由 factory 的
+    require 注入，esbuild 不解析不重命名。
   动态/静态的行为差异（样式注入与 RPC 传输）仍由源码内运行时接缝处理
   （typeof styles / typeof host），不做任何语义文本替换。
 
@@ -45,80 +42,6 @@ check_only = '--check' in sys.argv
 def die(msg):
     print('GEN-STATIC FAIL:', msg)
     sys.exit(1)
-
-IMPORT_RE = re.compile(r"^import \{([^}]+)\} from '\./([A-Za-z0-9_\-]+)\.js'\s*$")
-DECL_RE = re.compile(r"^(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)")
-
-CLIENT_ENTRY = root / 'src/client/plugin.js'
-
-class Module:
-    def __init__(self, path):
-        self.path = path
-        self.stem = path.stem
-        self.deps = {}     # dep stem -> [imported names]
-        body = []
-        for ln in path.read_text(encoding='utf-8').split('\n'):
-            m = IMPORT_RE.match(ln)
-            if m:
-                names = [n.strip().split(' as ')[-1].strip() for n in m.group(1).split(',') if n.strip()]
-                self.deps[m.group(2)] = names
-                continue
-            if ln.startswith('import '):
-                die(f'{self.stem}.js: 不支持的 import（须单行具名 + ./相对路径）: {ln[:90]}')
-            body.append(ln)
-        text = '\n'.join(body)
-        text = re.sub(r'^export (async function|function|const|let|class)\b', r'\1', text, flags=re.M)
-        self.text = text
-        self.default_lines = len(re.findall(r'^export default \{$', text, flags=re.M))
-        for ln in text.split('\n'):
-            if ln.startswith('export ') and ln != 'export default {':
-                die(f'{self.stem}.js: 不支持的 export 形式: {ln[:90]}')
-        self.names = [m.group(1) for m in (DECL_RE.match(ln) for ln in text.split('\n')) if m]
-
-def bundle(entry):
-    """返回 (deps_text, entry_text)：拓扑序依赖体 + 入口体（含 export default 行）。"""
-    if not entry.exists():
-        die(f'入口缺失: {entry}')
-    parsed, order, state = {}, [], {}
-    def visit(stem, path):
-        st = state.get(stem)
-        if st == 'done':
-            return
-        if st == 'visiting':
-            die(f'循环依赖: {stem}')
-        state[stem] = 'visiting'
-        mod = Module(path)
-        for dep, names in mod.deps.items():
-            dep_path = entry.parent / (dep + '.js')
-            if not dep_path.exists():
-                die(f'{mod.stem}.js: 依赖缺失 ./{dep}.js')
-            visit(dep, dep_path)
-            for n in names:
-                if n not in parsed[dep].names:
-                    die(f'{mod.stem}.js import 了 {dep}.js 中不存在的导出: {n}')
-        state[stem] = 'done'
-        order.append(stem)
-        parsed[stem] = mod
-    visit(entry.stem, entry)
-    if parsed[entry.stem].default_lines != 1:
-        die(f'{entry.stem}.js: 入口必须恰好一个 "export default {{"')
-    for stem in order[:-1]:
-        if parsed[stem].default_lines:
-            die(f'{stem}.js: export default 仅入口可用')
-    seen = {}
-    for stem in order:
-        for n in parsed[stem].names:
-            if n in seen:
-                die(f'跨模块顶层重名: {n}（{seen[n]}.js 与 {stem}.js）——拼接后共享作用域')
-            seen[n] = stem
-    deps_text = '\n\n'.join(parsed[stem].text.strip('\n') for stem in order[:-1])
-    entry_text = parsed[entry.stem].text.strip('\n')
-    return deps_text, entry_text
-
-def swap_default(entry_text, repl, what):
-    if entry_text.count('export default {') != 1:
-        die(f'{what}: 入口 default 行异常')
-    return entry_text.replace('export default {', repl, 1)
 
 GEN_NOTE = 'GENERATED by scripts/gen-static.py —— 勿手改；改 src/{host,client}/*.js 后运行 `npm run generate` 重新生成。'
 
@@ -155,14 +78,29 @@ dynamic_host = (
     '// 打包：esbuild（语义级 bundling）——见脚本头注释。\n'
     + esbuild_host_body() + '\n'
 )
-# ---- client 两形态 ----
-client_deps, client_entry = bundle(CLIENT_ENTRY)
-dynamic_client = (
-    '// ' + GEN_NOTE + '\n'
-    '// 动态插件形态：函数体（return {...}），React/host/styles 由加载器闭包注入。\n'
-    + (client_deps + '\n\n' if client_deps else '')
-    + swap_default(client_entry, 'return {', 'client') + '\n'
-)
+# ---- client 通用 esbuild 产物（两种形态共用一份 bundle 文本） ----
+def esbuild_client_body():
+    # 经 scripts/gen-client.mjs 走 esbuild JS API（同 gen-host.mjs，bin 不可直接 node 调）
+    if not (root / 'node_modules' / 'esbuild').exists():
+        die('esbuild 未安装：先 `pnpm install --frozen-lockfile`（client 产物已改由 esbuild 打包）')
+    r = subprocess.run(
+        ['node', 'scripts/gen-client.mjs'],
+        capture_output=True, text=True, encoding='utf-8',
+        cwd=root)
+    if r.returncode != 0:
+        die('esbuild client 打包失败:\n' + (r.stderr or r.stdout))
+    out = r.stdout
+    m = re.search(r'export \{\n  (\w+) as default\n\};', out)
+    if not m:
+        die('esbuild client 输出中未找到 default 导出块（esbuild 输出形态变化？请检查版本）')
+    name = m.group(1)
+    var_line = 'var ' + name + ' = {'
+    if out.count(var_line) != 1:
+        die('esbuild client 输出中入口 default 变量声明异常: ' + var_line)
+    out = out.replace('export {\n  ' + name + ' as default\n};', '')
+    return out.strip('\n'), name
+
+client_body, client_default_name = esbuild_client_body()
 
 # vendored KLineChart UMD（Apache-2.0）：注入静态工厂头部，遮蔽 module/exports/define
 # 使 UMD 走 global 分支挂 window.klinecharts。升级：npm pack klinecharts && tar xzf
@@ -175,10 +113,18 @@ klc_inject = (
     + klc_src + '\n'
     '    }).call(typeof window !== "undefined" ? window : this)\n\n'
 )
+
+dynamic_client = (
+    '// ' + GEN_NOTE + '\n'
+    '// 动态插件形态：函数体（return {...}），React/host/styles 由加载器闭包注入。\n'
+    '// 打包：esbuild（语义级 bundling）——见脚本头注释。\n'
+    + client_body.replace('var ' + client_default_name + ' = {', 'return {', 1) + '\n'
+)
+
 static_client = (
     '// ' + GEN_NOTE + '\n'
     '// 静态 bundle 形态：classic script 注册到 __ModuleLoader__，factory 为 CJS 形式；\n'
-    '// React 经 require 注入，KLineChart UMD 挂 window.klinecharts。\n'
+    '// React 经 require 注入，KLineChart UMD 挂 window.klinecharts；插件体为 esbuild bundle。\n'
     '// 动态/静态差异（样式注入与 RPC 传输）由源码内运行时接缝处理，本文件不做文本替换。\n'
     "window.__ModuleLoader__.load({\n"
     "  id: 'dsh-xueqiu',\n"
@@ -188,15 +134,16 @@ static_client = (
     "    const React = require('react')\n"
     '\n'
     + klc_inject
-    + (client_deps + '\n\n' if client_deps else '')
-    + swap_default(client_entry, 'exports.default = {', 'client-static') + '\n'
+    + client_body + '\n'
+    + '    module.exports.default = ' + client_default_name + '\n'
     + '    return module.exports\n'
     '  }\n'
     '})\n'
 )
 
 # ---- 传输/样式接缝自检：接缝若被误删，动态/静态必有一侧静默坏掉 ----
-for needle in ('typeof styles', "typeof host !== 'undefined'", '/xq-rpc', "require('react')"):
+# （esbuild 会把单引号归一化为双引号，针脚用引号无关的子串）
+for needle in ('typeof styles', 'typeof host', '/xq-rpc', "require('react')"):
     if needle not in static_client:
         die(f'client 静态 bundle 缺少接缝/注入: {needle}')
 
