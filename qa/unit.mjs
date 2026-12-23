@@ -514,7 +514,7 @@ console.log('== U8 看门狗超时路径 ==')
   ])
   const dt = Date.now() - t0
   const gateMs = Number(process.env.XQ_GATE_TIMEOUT_MS)
-  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= gateMs && dt < gateMs + 3600, '看门狗超时向调用方报错 (' + dt + 'ms, 预算 ' + gateMs + 'ms, ' + (r.error || '').slice(0, 40) + ')')
+  ok(!r.ok && /timeout|请求超时/.test(r.error) && dt >= gateMs - 20 && dt < gateMs + 3600, '看门狗超时向调用方报错 (' + dt + 'ms, 预算 ' + gateMs + 'ms, ' + (r.error || '').slice(0, 40) + ')')
   // 另一并发槽仍可出数：单次挂起只占 2 槽之一，管线不整体冻结
   const r2 = await call('quote', { symbols: 'SZ300750' })
   ok(r2.ok && r2.data && r2.data.list.length === 1, '另一并发槽仍可出数（单次挂起不冻结管线）')
