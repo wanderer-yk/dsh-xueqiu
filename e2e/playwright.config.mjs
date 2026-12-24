@@ -9,6 +9,8 @@ const baseURL = `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: '.',
+  // 截图 lane（shots.config.mjs + shots/）独立运行，不进 CI 套件
+  testIgnore: '**/shots/**',
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

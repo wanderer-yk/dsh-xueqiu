@@ -8,3 +8,5 @@ e2e/playwright-report/
 e2e/.playwright-browsers/
 .e2e/
 e2e/.auth/
+shots/out
+e2e/test-results-shots/
