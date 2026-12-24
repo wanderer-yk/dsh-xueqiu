@@ -52,6 +52,23 @@
    wanderer-yk / dsh-xueqiu / publish.yml）。**推 tag 前确认 HEAD CI 绿灯**，tag 一推就发出去了。
    本地想手动跑全量仍是 `npm run check` / 单跑冒烟 `npm run smoke`（可选，非必须）。
 
+   **Trusted publishing 三个坑（v1.29.2 首发实测，2026-12-24）**——workflow 已内置规避，
+   此处留档防回退/防同类问题：
+   ① **仓库锁文件是 pnpm-lock.yaml，`npm ci` 直接 usage 退出**（无 package-lock.json）——
+      workflow 里必须用 `pnpm install --frozen-lockfile`（需先 `npm i -g pnpm@10`）；
+   ② **OIDC trusted publishing 要求 npm ≥ 11.5.1**——Node 22 自带 npm 10.x 不发 OIDC 身份
+      声明，registry 把 publish 当匿名 PUT 拒绝，症状是 **E404 Not found - PUT**（不是 401/403）；
+      workflow 里 `npm i -g npm@latest` 解决；
+   ③ **2026-09-03 后新建的 Trusted Publisher 默认只授 `npm stage publish`**——直接
+      `npm publish` 报 **E403 OIDC permission denied**；须在 npmjs.com 包 Settings →
+      Trusted Publisher → Edit → Allowed actions 显式勾选直接 publish（v1.29.2 已放开）。
+      该模式下 CI 只能走 stage 发布 + 维护者 2FA 批准（`npm stage approve <id>`）——
+      若未来想收紧安全面可主动切回 stage 模式，workflow 需同步改造。
+   另注意：Trusted Publisher 新建配置有**验证时效**（npm 页面黄条提示，如 "Publish once
+   before <日期>"），过期配置作废需重建；发布失败排查顺序：先看 E404（=匿名 PUT，npm 版本
+   或配置缺失）还是 E403（=OIDC 身份被认但权限不足，查 Allowed actions），修 workflow 后
+   tag 需删除重建指向新 HEAD（rerun 只重放原 commit 的 workflow 文件）。
+
 ## 发布 checklist
 
 0. **CI 必须绿（2026-12-11 起，硬关卡）**——HEAD commit 的 `check` workflow 必须 success
@@ -63,6 +80,9 @@
 4. 版本号 + changelog（`CHANGELOG.md`）→ commit → push；确认 HEAD CI success（`gh run list --limit 1`）
 5. tag 即发布（trusted publishing，2026-12-23 起）：`git tag -a v<X.Y.Z> -m "v<X.Y.Z> — <标题>" && git push --tags`
    → `publish.yml` 自动跑 check:fast + 版本一致性校验后 `npm publish`（OIDC，无 token，自动 provenance）。
+   失败排障见上文「Trusted publishing 三个坑」（E404=匿名 PUT 查 npm 版本/配置，E403=权限查
+   Allowed actions）；修 workflow 后须**删 tag 重建指向新 HEAD**（rerun 重放的是原 commit 的
+   workflow 文件），再 `gh run rerun` 或重推 tag。
    旧的手动步骤 `npm publish --registry https://registry.npmjs.org` 仅在 workflow 故障时作为兜底
    （prepublishOnly 只跑 check:fast；本机默认 registry 是 npmmirror 镜像，兜底时**必须显式指定官方 registry**）
 6. tag + GitHub Release（**别漏**——v1.10~v1.15.2 曾只发 npm 漏建 Release，后补 12 个）：
