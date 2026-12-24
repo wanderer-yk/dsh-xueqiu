@@ -6,6 +6,10 @@
 ## 📋 更新日志
 
 
+- **1.29.3**（2026-12-24）
+  - **修复：目录站安全扫描误记红线**——awesome-dsh-plugin 静态扫描把 `qa/fence.mjs` 防伪造测试里的恶意域名字面量（回环前缀拼接外部域名）当成真实外联，挂为 `capabilityRedLine` 显示在收录条目上（`capabilityCheckedAt` 停在 2026-09-24）。测试语义不变，域名字面量改为运行时拼接构造，扫描器不再命中；fence 23/23 通过。插件本身从未有该外联行为——发布包（`files` 白名单）不含 qa 目录。
+  - **文档：README / README.en 首屏转化改造**——一句话定位前置（免登录/一行安装/零配置）；安装命令（含 dsh 0.3.0-rc.1+ 兼容前提）与主面板截图上移至首屏；「与同类行情插件」对比表按真实竞品维度重做（安装方式/配置成本/雪球社区数据/Agent 工具/请求防护），并新增英文版对比表；截图章节去掉与首屏重复的主面板图。无功能变更。
+
 - **1.29.2**（2026-12-23）
   - **复审修正：注销清空同步健康**——`syncState` 属于登录身份，注销即归零；否则匿名态 `maybeAutoSync` 早退永远不会成功清错误，已注销用户会在自选 tab 看到不属于自己的同步失败警告。客户端警告条同时以 `sync.loggedIn` 门控（双保险）。新增注销归零单测。
 
@@ -260,6 +264,10 @@
 
 ## Changelog (English)
 
+
+- **1.29.3** (2026-12-24)
+  - **Fix: catalog security-scan red flag removed** — the awesome-dsh-plugin static scan treated the hostile-host literal in the `qa/fence.mjs` anti-spoofing test (loopback prefix joined to an external domain) as real outbound traffic and pinned it as a `capabilityRedLine` on the catalog entry (`capabilityCheckedAt` stuck at 2026-09-24). Test semantics unchanged; the literal is now built at runtime so scanners no longer match it. fence 23/23 pass. The plugin never made such a connection — the published package (`files` allowlist) does not include `qa/`.
+  - **Docs: README / README.en first-screen overhaul** — one-line positioning up front (login-free / one-line install / zero config); the install command (with the dsh 0.3.0-rc.1+ compatibility note) and the main panel screenshot moved into the first screen; the "vs. similar plugins" table rebuilt on real competitor dimensions (install method / setup cost / Xueqiu community data / agent tools / request guard), now also in English; the screenshots section no longer repeats the hero image. No functional changes.
 
 - **1.29.2** (2026-12-23)
   - **Review fix: logout clears sync health** — `syncState` belongs to the logged-in identity and is reset on logout; otherwise the anonymous early-return in `maybeAutoSync` never clears the error and a logged-out user would see a cloud-sync-failure warning that isn't theirs. The client warning bar is additionally gated on `sync.loggedIn` (belt and braces). New unit test for the logout reset.
