@@ -134,8 +134,8 @@ Four automated gates, all green before every release:
 
 | Layer | Coverage | Command |
 | --- | --- | --- |
-| Offline suites | unit / boundary / injection / XSS / fence / contract tests, never touching the network (12 suites, 254+ assertions) | `npm run check:fast` |
-| Static smoke | isolated env walks the full user path: plugin add → real boot → quote RPC → same-origin fence 403 (7 gates) | `npm run check` |
+| Offline suites | unit / boundary / injection / XSS / fence / contract tests, never touching the network (9 suites fast, 12 full) | `npm run check:fast` / full runs with `check` |
+| Static smoke | isolated env walks the full user path: plugin add → real boot → quote RPC → same-origin fence 403 (7 gates) | `npm run check` (includes the full offline suites) |
 | Live full-chain | 20 RPC actions × normal/boundary/invalid × three login environments (54/54) | CI / local strict |
 | Browser E2E | Playwright real interactions: mount / drag / resize / toggle / tab data / off-screen clamping (13 tests) | `pnpm exec playwright test -c e2e/playwright.config.mjs` |
 
@@ -154,10 +154,11 @@ dsh-xueqiu/
 │   ├── host.js              # ⚙️ generated: dynamic plugin form (esbuild)
 │   └── client.js            # ⚙️ generated: dynamic plugin form (esbuild)
 ├── scripts/gen-*.mjs        # bundlers (host/client) + drift check
+├── scripts/gen-static.py    # artifact manifest & drift-check entrypoint (--check)
 └── cordis.patch.yml         # bundle-layer insertion
 ```
 
-Single source of truth lives in `src/{host,client}/*.js`; run `npm run generate` after changes and `npm run check:fast` verifies there is no drift.
+Single source of truth lives in `src/{host,client}/*.js`; run `npm run generate` after changes — `npm run check:fast` starts by verifying there is no drift.
 
 ## ❓ FAQ
 
@@ -168,7 +169,7 @@ Restart `dsh web` once as instructed, then hard-refresh the page (Ctrl/Cmd+Shift
 The anonymous cookie is occasionally blocked by Xueqiu risk control; the plugin re-seeds and retries automatically. If you see `[seed_blocked]`, your egress IP is being blocked (not a plugin bug) — wait a minute or two, or click "Login" and paste a browser Cookie to unlock everything.
 
 **Q: Where is my data (watchlist / settings / login) stored?**
-A few JSON files under `~/.dsh/dsh-xueqiu/` on your machine, with corruption fallbacks. Browser-independent, survives browser switches, disappears when the plugin is uninstalled.
+A few JSON files under `~/.dsh/dsh-xueqiu/` on your machine, with corruption fallbacks. Browser-independent and survives browser switches. Uninstalling the plugin does not delete them; clean up manually if desired.
 
 **Q: Why are there no period buttons on the minute chart?**
 The minute chart shows today only; the 7 periods belong to candlestick mode, by design.

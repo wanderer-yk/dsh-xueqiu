@@ -134,8 +134,8 @@ dsh plugin --profile web add ./dsh-xueqiu
 
 | 层 | 覆盖 | 命令 |
 | --- | --- | --- |
-| 离线套件 | 单测/边界/注入/XSS/栅栏/合约，绝不触真实网络（12 套件 254+ 断言） | `npm run check:fast` |
-| 静态冒烟 | 隔离环境走完整用户路径：插件安装 → 真实启动 → 行情 RPC → 同源栅栏 403（7 道门禁） | `npm run check` |
+| 离线套件 | 单测/边界/注入/XSS/栅栏/合约，绝不触真实网络（快跑 9 套件，全量 12 套件） | `npm run check:fast` / 全量随 `check` |
+| 静态冒烟 | 隔离环境走完整用户路径：插件安装 → 真实启动 → 行情 RPC → 同源栅栏 403（7 道门禁） | `npm run check`（含离线全量） |
 | live 全链路 | 20 个 RPC 动作 × 正常/边界/非法 × 三种登录环境（54/54） | CI / 本地 strict |
 | 浏览器 E2E | Playwright 真实交互：挂载/拖拽/调宽/开合/页签数据/越界钳制（13 用例） | `pnpm exec playwright test -c e2e/playwright.config.mjs` |
 
@@ -154,10 +154,11 @@ dsh-xueqiu/
 │   ├── host.js              # ⚙️ 生成：动态插件形态（esbuild 打包）
 │   └── client.js            # ⚙️ 生成：动态插件形态（esbuild 打包）
 ├── scripts/gen-*.mjs        # 打包器（host/client 各一个）+ drift 校验
+├── scripts/gen-static.py    # 产物清单与 drift 校验入口（--check）
 └── cordis.patch.yml         # bundle 层插入
 ```
 
-单一真源在 `src/{host,client}/*.js`，改完 `npm run generate` 重新生成产物，`npm run check:fast` 校验无 drift。
+单一真源在 `src/{host,client}/*.js`，改完 `npm run generate` 重新生成产物，`npm run check:fast` 第一步即校验无 drift。
 
 ## ❓ FAQ
 
@@ -168,7 +169,7 @@ dsh-xueqiu/
 匿名 Cookie 偶发被雪球风控，插件会自动重播种并重试。若报 `[seed_blocked]`，说明当前出口 IP 被拦截（不是插件故障）——等 1–2 分钟再试，或点面板右上「登录」粘贴 Cookie 直接解锁。
 
 **Q: 数据（自选/设置/登录）存在哪？**
-本机 `~/.dsh/dsh-xueqiu/` 下的几个 JSON 文件，带损坏兜底；与浏览器无关，换浏览器不丢，卸载插件即消失。
+本机 `~/.dsh/dsh-xueqiu/` 下的几个 JSON 文件，带损坏兜底；与浏览器无关，换浏览器不丢。卸载插件不会自动删除这些文件，需要的话可手动清理。
 
 **Q: K线里为什么没有分时的周期按钮？**
 分时只展示当日分钟线，K线模式才有 7 档周期，设计如此。
