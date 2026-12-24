@@ -1,6 +1,6 @@
 # dsh-xueqiu · 雪球 mini 行情面板
 
-> DeepSeek Harness 上的雪球行情面板：**免登录**查看 A股/港股/美股实时行情、K线、分时、热榜与搜索；**7×24 快讯需登录**（面板右上粘贴 Cookie 即可，登录后另享云端自选股同步）。面板嵌入输入框上方不遮挡对话，常驻行情区域显示四大指数与自选股涨跌，交易时段智能刷新。
+> **免登录的 DeepSeek Harness 雪球行情面板** —— 装完即看 A股/港美股实时行情、K线/分时、热榜与搜索，一行命令安装，无需配置任何数据源与 API Key。
 
 [![npm version](https://img.shields.io/npm/v/dsh-xueqiu?style=flat-square&label=npm)](https://www.npmjs.com/package/dsh-xueqiu)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-xueqiu?style=flat-square)](https://www.npmjs.com/package/dsh-xueqiu)
@@ -11,19 +11,28 @@
 
 中文 | [English](./README.en.md)
 
+```bash
+# 需要 dsh 0.3.0-rc.1+；装完重启一次 dsh web 即可
+dsh plugin --profile web add dsh-xueqiu
+```
+
+**嵌入式主面板**：停靠输入框上方，不遮挡对话——指数卡 + 自选股行情 + 四个功能页签：
+
+![主面板](https://raw.githubusercontent.com/wanderer-yk/dsh-xueqiu/main/assets/panel.png)
+
 **[功能](#-功能) · [截图](#-截图) · [安装](#-安装) · [使用](#️-使用) · [稳定性](#-稳定性设计) · [质量与测试](#-质量与测试) · [FAQ](#-faq) · [更新日志](./CHANGELOG.md)**
 
 ## 🆚 与同类行情插件
 
-| 能力 | dsh-xueqiu | 股票皮肤类插件 |
+| 能力 | dsh-xueqiu | 典型行情面板插件 |
 | --- | --- | --- |
-| 面板形态 | 嵌入输入框上方，不遮挡对话 | 全局换肤/状态栏 |
-| K线/分时 | KLineChart 引擎蜡烛图/分时面积图+均线+十字光标，7 档周期 | 部分有 |
-| 热榜/快讯/KOL | 全有 | 多数无 |
-| 数据源 | 雪球（社区数据：帖子/热议用户独有） | 腾讯/Yahoo 等 |
+| 安装 | npm 一行命令，装完即用 | 多为 GitHub 手动装 |
+| 配置成本 | 零：免登录、免 API Key | 需注册数据源/申请 Key |
+| 面板形态 | 嵌入输入框上方，不遮挡对话 | 多为悬浮胶囊/状态栏 |
+| K线/分时 | KLineChart 引擎蜡烛图/分时+均线+十字光标，7 档周期 | 部分仅基础 K线 |
+| 雪球社区数据 | 热榜/帖子搜索/热议 KOL 独有 | 多数无 |
+| 对话内看盘 | 6 个 Agent 工具 + 行情/迷你K线工具卡片 | 少数有 |
 | 请求防护 | 闸门+看门狗+缓存+自愈+隐藏暂停 | 一般仅缓存 |
-| 常驻行情区域 | 四大指数+12 自选两列平铺，⤡ 调宽 | 多为纯状态栏 |
-| 主题 | 跟随 DSH 明暗 | 需整体换肤 |
 
 ## ✨ 功能
 
@@ -54,9 +63,7 @@
 
 ## 📸 截图
 
-**嵌入式主面板**：停靠在输入框上方，指数卡 + 自选股行情 + 四个功能页签：
-
-![主面板](https://raw.githubusercontent.com/wanderer-yk/dsh-xueqiu/main/assets/panel.png)
+（主面板截图见首屏）
 
 **个股详情**：16 项行情数据 + K线蜡烛图（成交量柱 / MA5-10-20 均线 / 十字光标）+ 财务指标 + 热议用户：
 

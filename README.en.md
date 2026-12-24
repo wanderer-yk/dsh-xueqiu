@@ -1,6 +1,6 @@
 # dsh-xueqiu · Xueqiu Mini Market Panel
 
-> A Xueqiu (Snowball) market panel for DeepSeek Harness: **no login required** — live A-share/HK/US quotes, candlestick & minute charts, hot lists and search. 7×24 news requires login (paste a Cookie in the panel; login also unlocks cloud watchlist sync). The panel docks above the composer without covering the conversation; a draggable always-on market region shows the four major indices plus your top-12 watchlist quotes.
+> **A login-free Xueqiu (Snowball) market panel for DeepSeek Harness** — live A-share/HK/US quotes, candlestick & minute charts, hot lists and search, right after a one-line install. No data-source signup, no API keys.
 
 [![npm version](https://img.shields.io/npm/v/dsh-xueqiu?style=flat-square&label=npm)](https://www.npmjs.com/package/dsh-xueqiu)
 [![npm downloads](https://img.shields.io/npm/dm/dsh-xueqiu?style=flat-square)](https://www.npmjs.com/package/dsh-xueqiu)
@@ -11,7 +11,28 @@
 
 [中文](./README.md)
 
+```bash
+# Requires dsh 0.3.0-rc.1+; restart `dsh web` once after install
+dsh plugin --profile web add dsh-xueqiu
+```
+
+**Docked main panel**: sits above the composer without covering the conversation — index cards + watchlist quotes + four feature tabs:
+
+![Main panel](https://raw.githubusercontent.com/wanderer-yk/dsh-xueqiu/main/assets/panel.png)
+
 **[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [Usage](#usage) · [Stability](#stability-design) · [FAQ](#faq) · [Changelog](./CHANGELOG.md)**
+
+## vs. similar plugins
+
+| Capability | dsh-xueqiu | Typical market plugins |
+| --- | --- | --- |
+| Install | One-line npm command | Often manual GitHub install |
+| Setup cost | Zero: no login, no API keys | Requires data-source signup / keys |
+| Panel form | Docks above the composer, never covers messages | Floating capsule / status bar |
+| Candlestick / minute charts | KLineChart engine, 7 periods, MA + crosshair | Some basic candles only |
+| Xueqiu community data | Hot lists / post search / trending KOLs | Mostly absent |
+| In-conversation market data | 6 agent tools + rich toolview cards | Few |
+| Request guard | Gate + watchdog + cache + self-heal + hidden-tab pause | Usually cache only |
 
 ## Features
 
@@ -41,9 +62,7 @@ Quotes, candlesticks, minute charts, hot lists, search and trending KOLs come fr
 
 ## Screenshots
 
-**Docked panel** — above the composer, index cards + watchlist + four tabs:
-
-![Panel](https://raw.githubusercontent.com/wanderer-yk/dsh-xueqiu/main/assets/panel.png)
+(Main panel screenshot shown at the top.)
 
 **Stock detail** — 16 quote stats + candlestick (volume / MA5-10-20 / crosshair) + financials + trending users:
 

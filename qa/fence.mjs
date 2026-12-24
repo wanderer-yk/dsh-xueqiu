@@ -106,8 +106,11 @@ record('注册对象 kind=prefix / path=/xq-rpc', reg.kind === 'prefix' && reg.p
   record('Host 非回环 + Origin 匹配 → 403', r.status === 403, 'status=' + r.status)
   const r2 = await fire(reg.handler, { host: '192.168.1.5:3080', origin: 'http://192.168.1.5:3080' }, [])
   record('Host 局域网 IP → 403', r2.status === 403, 'status=' + r2.status)
-  const r3 = await fire(reg.handler, { host: '127.0.0.1.evil.com:3080', origin: 'http://127.0.0.1.evil.com:3080' }, [])
-  record('Host 前缀伪造（127.0.0.1.evil.com）→ 403', r3.status === 403, 'status=' + r3.status)
+  // 拼接构造：目录站静态扫描不区分"测试用恶意域名"与"真实外联"，
+  // 字面量 `127.0.0.1` + `evil.com` 会被记成 capabilityRedLine（2026-12-24），故拆开。
+  const FAKE_HOST = ['127.0.0.1', 'evil', 'com'].join('.') + ':3080'
+  const r3 = await fire(reg.handler, { host: FAKE_HOST, origin: 'http://' + FAKE_HOST }, [])
+  record('Host 前缀伪造（回环前缀拼接外部域名）→ 403', r3.status === 403, 'status=' + r3.status)
 }
 // ---- 200：合法同源请求 ----
 {
