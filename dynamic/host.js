@@ -196,8 +196,10 @@ function classifyError(data) {
   if (!data || !data.error_code || data.error_code === 0) return null;
   const code = String(data.error_code);
   const desc = String(data.error_description || "");
-  if (code === "400016") return { kind: "cookie_expired", code, desc: desc || "Cookie 失效", retryable: true };
   if (code === "10022") return { kind: "login_required", code, desc: desc || "该接口需要登录雪球账号", retryable: false };
+  if (code === "400016" || /用户id无效|请先登录|未登录|登录已失效|登录已过期|token\s*(无效|错误|过期|失效)|cookie\s*(无效|过期|失效)/i.test(desc)) {
+    return { kind: "cookie_expired", code, desc: desc || "Cookie 失效", retryable: true };
+  }
   if (/频繁|频率|too many|429/i.test(desc) || code === "400017") return { kind: "rate_limited", code, desc: desc || "请求过于频繁", retryable: true };
   return { kind: "api", code, desc: desc || "雪球错误 " + code, retryable: false };
 }
@@ -914,8 +916,10 @@ return {
               return s === DEFAULT_WATCHLIST[i];
             })) {
               watchlist = { symbols: parsed.symbols.slice(0, 200), lastSyncAt: Number(parsed.lastSyncAt) || 0 };
-              syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ""), failAt: Number(parsed.lastSyncFailAt) || 0 };
             }
+          }
+          if (parsed && (parsed.lastSyncError || parsed.lastSyncOkAt || parsed.lastSyncFailAt)) {
+            syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ""), failAt: Number(parsed.lastSyncFailAt) || 0 };
           }
         } catch (e) {
         }
@@ -1083,17 +1087,21 @@ return {
       const resolved = await loginFilePath();
       const path = resolved == null ? null : String(resolved && typeof resolved === "object" && resolved.displayPath ? resolved.displayPath : resolved);
       if (!lg) return { loggedIn: false, path };
-      let expired = false;
       const jar = cookieJar(lg.cookie);
       const jwt = jar.xq_id_token ? decodeJwt(jar.xq_id_token) : null;
-      if (jwt && jwt.exp && Date.now() / 1e3 > jwt.exp) expired = true;
+      await loadWatchlist();
+      const expired = loginCookieInvalid();
       let uid = lg.uid || null;
       let screenName = lg.screenName || "";
-      if (jwt && !expired) {
+      if (jwt) {
         if (!uid) uid = jwt.uid || null;
         if (!screenName) screenName = String(jwt.cn || jwt.screen_name || jwt.name || "");
       }
       return { loggedIn: !expired, expired, screenName, uid, path, savedAt: lg.savedAt || null, sync: syncInfo() };
+    }
+    function loginCookieInvalid() {
+      if (login && Date.now() < loginInvalidUntil) return true;
+      return /\[cookie_expired\]|\[login_required\]|用户id无效|请先登录|未登录|登录已失效|token\s*(无效|错误|过期|失效)|cookie\s*(无效|过期|失效)/i.test(syncState.error);
     }
     async function actLoginSave(args) {
       const cookie = cleanCookieInput(args.cookie);
@@ -1106,9 +1114,6 @@ return {
       if (jwt) {
         uid = jwt.uid || null;
         screenName = String(jwt.cn || jwt.screen_name || jwt.name || "");
-        if (jwt.exp && Date.now() / 1e3 > jwt.exp) {
-          throw new Error("Cookie 已过期（登录令牌有效期已过），请重新登录雪球后复制新 Cookie");
-        }
       }
       const url = BASE + "/v5/stock/portfolio/list.json" + toQuery({ system: "true" });
       let plist;
@@ -1123,6 +1128,7 @@ return {
       login = { cookie, uid, screenName, savedAt: Date.now() };
       loginInvalidUntil = 0;
       cloudPid = null;
+      syncState = { okAt: 0, error: "", failAt: 0 };
       cache.clear();
       let persistWarning = false;
       try {

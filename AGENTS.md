@@ -17,7 +17,7 @@
 
 - 传输是**进程内 fetch 单一路径**（`src/host/transport.js`）：无 shell+curl 兜底、无降级窗口、无 `XQ_TRANSPORT` 开关；匿名 cookie 播种只走 `fetchSeed`。改动传输先读该文件头注释。
 - 离线 QA 控制面是**脚本化 fetch**：`makeCtx({ fetch })` 经 `pluginApi`（或手动包装）装到 `globalThis.fetch`——插件在 `apply()` 时读取，与生产同源。fixture 用 `makeFakeFetch`（按 URL 子串匹配，支持 `{text}` / `{setCookie}` / `__throw` / `__hang`）。**离线测试绝不打真实网络**；新增用例禁用 shell 注入（shell 服务仅剩登录文件 chmod 一个用途）。
-- 云端自选同步健康：`watchlist.get` / `login.status` 返回 `sync` 字段（`loggedIn`/`ok`/`okAt`/`failAt`/`error`），客户端警告条仅在 `sync.loggedIn && sync.error` 时显示。改自选同步逻辑先读 `maybeAutoSync` 注释——静默节流重试 + 失败落盘是**有意设计**（防请求风暴），别当 bug 改掉。
+- 云端自选同步健康：`watchlist.get` / `login.status` 返回 `sync` 字段（`loggedIn`/`ok`/`okAt`/`failAt`/`error`），客户端警告条在 `sync.loggedIn && sync.error` 时**全 tab 横幅显示**（登录面板打开时隐藏——面板内已有同一错误行；2026-12-25：仅自选 tab 显示的弱提示被实证"两周无感知"）。`login.status` 的 `expired` **只认远端证据**（cookie 类同步失败 / 传输层 M6 降级记忆），本地 JWT exp 预判已废弃——`xq_id_token.exp` 与 `xq_a_token` 服务端有效性互不跟随，JWT 仅作 uid/screenName 展示回退。改自选同步逻辑先读 `maybeAutoSync` 注释——静默节流重试 + 失败落盘是**有意设计**（防请求风暴），别当 bug 改掉。
 
 ## 测试时钟接缝（qa 专属 env）
 

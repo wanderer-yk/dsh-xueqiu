@@ -1515,7 +1515,7 @@ var plugin_default = {
             el("li", { key: "4" }, "Cookie 仅保存在本机插件目录，不上传任何第三方")
           ])
         ]),
-        login && login.expired ? el("div", { key: "ex", className: "xq-login-msg xq-login-bad" }, "Cookie 已过期，请按上面步骤重新获取") : null,
+        login && login.expired ? el("div", { key: "ex", className: "xq-login-msg xq-login-bad" }, "登录 Cookie 已失效（云端校验被拒），请按上面步骤重新获取") : null,
         login && login.sync && login.sync.error ? el("div", { key: "sync", className: "xq-login-msg xq-login-bad" }, "云端自选同步失败：" + login.sync.error + "（自选显示的是本地缓存；请重新粘贴 Cookie 恢复同步）") : null,
         el("textarea", {
           key: "ta",
@@ -2042,12 +2042,12 @@ var plugin_default = {
         el("button", {
           key: "acc",
           className: "xq-btn xq-acc-btn" + (login && login.loggedIn ? " xq-acc-on" : ""),
-          title: login && login.loggedIn ? "已登录：" + (login.screenName || login.uid || "") + "（点击管理）" : "可选：登录雪球后使用云端自选股",
+          title: login && login.loggedIn ? login.sync && login.sync.error ? "⚠ 已登录但云端自选同步失败：" + login.sync.error + "（点击管理）" : "已登录：" + (login.screenName || login.uid || "") + "（点击管理）" : "可选：登录雪球后使用云端自选股",
           onClick: function() {
             setLoginMsg(null);
             setLoginOpen(true);
           }
-        }, login && login.loggedIn ? "👤 " + (login.screenName || "已登录") : "👤 登录"),
+        }, login && login.loggedIn ? login.sync && login.sync.error ? "👤⚠ " + (login.screenName || "已登录") : "👤 " + (login.screenName || "已登录") : "👤 登录"),
         el("button", {
           key: "btn",
           className: "xq-btn",
@@ -2064,16 +2064,20 @@ var plugin_default = {
         }, loading ? [el("span", { key: "s", className: "xq-refresh-spin" }, "⟳"), " 刷新中"] : "刷新")
       ]));
       const errBox = err ? el("div", { className: "xq-err", role: "alert" }, err) : null;
-      const syncWarnBox = syncWarn && tab === "watchlist" ? el("div", { className: "xq-err", role: "alert" }, [
-        "云端自选同步失败（" + syncWarn.error + "）——下面显示的是本地缓存。",
-        el("button", {
+      const syncCookieInvalid = syncWarn && /cookie_expired|login_required|用户id无效|请先登录|未登录|登录已失效|token\s*(无效|错误|过期|失效)|cookie\s*(无效|过期|失效)/i.test(syncWarn.error);
+      const syncWarnText = !syncWarn ? "" : syncCookieInvalid ? "登录 Cookie 已失效（云端自选同步失败：" + syncWarn.error + "）——自选显示的是本地缓存，行情为匿名数据。" : "云端自选同步失败（" + syncWarn.error + "）——自选显示的是本地缓存。";
+      const syncWarnBox = syncWarn && !loginOpen ? el("div", { className: "xq-err", role: "alert" }, [
+        syncWarnText,
+        // 「重新粘贴 Cookie」只对 cookie 失效类失败显示：network/timeout 等瞬时故障贴这个按钮会误导
+        //（2026-12-25 review (b)2）
+        syncCookieInvalid && el("button", {
           key: "relogin",
           className: "xq-btn-mini",
           style: { marginLeft: "6px", cursor: "pointer" },
           onClick: function() {
             setLoginOpen(true);
           }
-        }, "重新登录")
+        }, "重新粘贴 Cookie")
       ]) : null;
       let content;
       if (loginOpen) {

@@ -893,7 +893,7 @@ export default {
               ])
             ]),
         login && login.expired
-          ? el('div', { key: 'ex', className: 'xq-login-msg xq-login-bad' }, 'Cookie 已过期，请按上面步骤重新获取')
+          ? el('div', { key: 'ex', className: 'xq-login-msg xq-login-bad' }, '登录 Cookie 已失效（云端校验被拒），请按上面步骤重新获取')
           : null,
         login && login.sync && login.sync.error
           ? el('div', { key: 'sync', className: 'xq-login-msg xq-login-bad' }, '云端自选同步失败：' + login.sync.error + '（自选显示的是本地缓存；请重新粘贴 Cookie 恢复同步）')
@@ -1348,9 +1348,11 @@ export default {
         el('span', { key: 'sp', className: 'xq-spacer' }),
         el('button', {
           key: 'acc', className: 'xq-btn xq-acc-btn' + (login && login.loggedIn ? ' xq-acc-on' : ''),
-          title: login && login.loggedIn ? '已登录：' + (login.screenName || login.uid || '') + '（点击管理）' : '可选：登录雪球后使用云端自选股',
+          title: login && login.loggedIn
+            ? (login.sync && login.sync.error ? '⚠ 已登录但云端自选同步失败：' + login.sync.error + '（点击管理）' : '已登录：' + (login.screenName || login.uid || '') + '（点击管理）')
+            : '可选：登录雪球后使用云端自选股',
           onClick: function () { setLoginMsg(null); setLoginOpen(true) }
-        }, login && login.loggedIn ? '👤 ' + (login.screenName || '已登录') : '👤 登录'),
+        }, login && login.loggedIn ? (login.sync && login.sync.error ? '👤⚠ ' + (login.screenName || '已登录') : '👤 ' + (login.screenName || '已登录')) : '👤 登录'),
         el('button', {
           key: 'btn', className: 'xq-btn', disabled: loading, title: '刷新全部数据',
           onClick: function () {
@@ -1361,15 +1363,27 @@ export default {
       ]))
 
       const errBox = err ? el('div', { className: 'xq-err', role: 'alert' }, err) : null
-      // 云端自选同步失败弱提示（宿主记录、60s 对账传播）：自选仍按本地缓存展示，
-      // 但用户必须能看出"数据不再跟随云端"，而不是无声停更
-      const syncWarnBox = (syncWarn && tab === 'watchlist')
+      // 云端自选同步失败提示（宿主记录、60s 对账传播）：自选仍按本地缓存展示，
+      // 但用户必须能看出"数据不再跟随云端"，而不是无声停更。
+      // 2026-12-25 用户实证"token 失效两周无感知"：弱提示只在自选 tab 显示，而行情走
+      // 匿名 cookie 照常刷新，用户没有任何理由点进自选 tab——升级为全 tab 横幅（role=alert），
+      // cookie 失效类错误直接给出"重新粘贴 Cookie"的出路文案而不是裸错误码。
+      const syncCookieInvalid = syncWarn && /cookie_expired|login_required|用户id无效|请先登录|未登录|登录已失效|token\s*(无效|错误|过期|失效)|cookie\s*(无效|过期|失效)/i.test(syncWarn.error) // 判定真源在 src/host/classify.js，枚举改动须两侧同步
+      // 注意：syncWarn 为 null 时绝不能在后续表达式里裸引用 syncWarn.error——三元只求值
+      // 命中分支，但 null 时命中的恰是 else 分支（2026-12-25 e2e 实证：null 解引用直接
+      // 把 dock 槽位打崩，面板整体不渲染）。先档 null 再进三元。
+      const syncWarnText = !syncWarn ? '' : (syncCookieInvalid
+        ? '登录 Cookie 已失效（云端自选同步失败：' + syncWarn.error + '）——自选显示的是本地缓存，行情为匿名数据。'
+        : '云端自选同步失败（' + syncWarn.error + '）——自选显示的是本地缓存。')
+      const syncWarnBox = (syncWarn && !loginOpen)
         ? el('div', { className: 'xq-err', role: 'alert' }, [
-            '云端自选同步失败（' + syncWarn.error + '）——下面显示的是本地缓存。',
-            el('button', {
+            syncWarnText,
+            // 「重新粘贴 Cookie」只对 cookie 失效类失败显示：network/timeout 等瞬时故障贴这个按钮会误导
+            //（2026-12-25 review (b)2）
+            syncCookieInvalid && el('button', {
               key: 'relogin', className: 'xq-btn-mini', style: { marginLeft: '6px', cursor: 'pointer' },
               onClick: function () { setLoginOpen(true) }
-            }, '重新登录')
+            }, '重新粘贴 Cookie')
           ])
         : null
 

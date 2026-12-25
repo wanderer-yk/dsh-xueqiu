@@ -463,19 +463,44 @@ console.log('== U4 登录校验 ==')
   ok(st.ok && st.data.loggedIn === false, '未登录 status=false')
 }
 {
-  // JWT 过期检测：构造过期 token
+  // 登录失效判定（2026-12-25 裁定）：废弃本地 JWT 过期预判——exp 与 xq_a_token 服务端
+  // 有效性互不跟随（实证：JWT 2027 年到期但 token 已被上游拒绝"用户id无效"）。
+  // expired 只认远端证据：云端自选同步失败且错误属 cookie 失效类。
   const mk = (payload) => { const b = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'); return b({ alg: 'none' }) + '.' + b(payload) + '.' }
+  // a) 本地 JWT 已过期但无服务端证据：不判失效（等首次同步给证据，不再双向误导）
   const files = { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t; xq_id_token=' + mk({ uid: 42, cn: '测试', exp: Math.floor(Date.now() / 1000) - 100 }) }) }
   const { call } = await fresh([], files)
   const st = await call('login.status')
-  ok(st.data.expired === true && st.data.loggedIn === false, 'JWT 过期被识别')
+  ok(st.data.expired === false && st.data.loggedIn === true, '无服务端证据不判失效（JWT 预判已废弃）')
   const files2 = { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t; xq_id_token=' + mk({ uid: 42, cn: '测试', exp: Math.floor(Date.now() / 1000) + 9999 }) }) }
   const c2 = await (async () => { const p = loadPlugin(); const cx = makeCtx({ files: files2 }); return pluginApi(p, cx) })()
   const st2 = await c2('login.status')
   // 排障防错位（v1.21.5）：status 必须暴露真实文件路径，避免"插件写 A、排查查 B"
   ok(typeof st2.data.path === 'string' && st2.data.path.includes('.xueqiu-login.json'), 'status 暴露登录文件真实路径 (' + st2.data.path + ')')
-  // F1 已修复: 登录文件缺 uid/screen_name 字段时回退到 jwt 解码值
-  ok(st2.data.loggedIn === true && st2.data.screenName === '测试' && st2.data.uid === 42, 'JWT 有效: 中文昵称解码 + uid 回退')
+  // F1 已修复: 登录文件缺 uid/screen_name 字段时回退到 jwt 解码值（仅展示用途）
+  ok(st2.data.loggedIn === true && st2.data.screenName === '测试' && st2.data.uid === 42, 'JWT 仅作展示回退: 中文昵称解码 + uid 回退')
+  // b) 用户实证主场景：上游用非 400016 码拒绝登录 cookie（"用户id无效"）→
+  //    classify 归入 cookie_expired → 同步失败落盘 → login.status 判失效
+  const fakeUpstream = makeFakeFetch((url) => (url.indexOf('portfolio/list') !== -1)
+    ? { text: '{"error_code":400019,"error_description":"用户id无效"}' }
+    : { setCookie: ['xq_a_token=a; Path=/'] })
+  const p3 = loadPlugin(); const cx3 = makeCtx({ fetch: fakeUpstream, files: { '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t' }) } })
+  const c3 = await pluginApi(p3, cx3)
+  await c3('watchlist.get', {})   // 触发 maybeAutoSync → 云端自选拉取被拒
+  const saved = JSON.parse(cx3.__files['.xueqiu-watchlist.json'] || '{}')
+  ok(/cookie_expired/.test(saved.lastSyncError || ''), '用户id无效归类 cookie_expired 并落盘 (' + (saved.lastSyncError || '').slice(0, 60) + ')')
+  const st3 = await c3('login.status')
+  ok(st3.data.expired === true && st3.data.loggedIn === false, '服务端拒绝(用户id无效)判失效')
+  // c) 冷启动时序（review (a)1）：磁盘已落失效证据（历史 '[api] 用户id无效' 旧形态），
+  //    冷启动不经过 watchlist.get 直接 login.status 也必须判失效；
+  //    列表用"与默认 6 只完全相同"的边界值——同步健康回填已独立于列表采用条件
+  const files4 = {
+    '.xueqiu-login.json': JSON.stringify({ cookie: 'xq_a_token=t' }),
+    '.xueqiu-watchlist.json': JSON.stringify({ symbols: ['SH600519', 'SZ300750', 'SZ002594', 'SH601318', '00700', 'AAPL'], lastSyncAt: Date.now() - 60000, lastSyncError: '[api] 用户id无效', lastSyncFailAt: Date.now() - 60000 })
+  }
+  const c4 = await (async () => { const p = loadPlugin(); const cx = makeCtx({ files: files4 }); return pluginApi(p, cx) })()
+  const st4 = await c4('login.status')
+  ok(st4.data.expired === true && st4.data.loggedIn === false, '冷启动直接 status：磁盘旧证据判失效（含默认列表边界）')
 }
 
 console.log('== U5 UI 状态 ==')

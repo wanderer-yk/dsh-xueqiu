@@ -546,8 +546,12 @@ export default {
             // 仅在仍是"默认占位"时采用文件值：读取在途期间的并发 add 不被旧文件覆盖
             if (watchlist.symbols.length === DEFAULT_WATCHLIST.length && watchlist.symbols.every(function (s, i) { return s === DEFAULT_WATCHLIST[i] })) {
               watchlist = { symbols: parsed.symbols.slice(0, 200), lastSyncAt: Number(parsed.lastSyncAt) || 0 }
-              syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ''), failAt: Number(parsed.lastSyncFailAt) || 0 }
             }
+          }
+          // 同步健康独立于列表回填：login.status 冷启动直接判 expired 依赖磁盘证据，
+          // 不能因用户云端列表恰好等于默认 6 只而丢失（2026-12-25 review (a)1）
+          if (parsed && (parsed.lastSyncError || parsed.lastSyncOkAt || parsed.lastSyncFailAt)) {
+            syncState = { okAt: Number(parsed.lastSyncOkAt) || 0, error: String(parsed.lastSyncError || ''), failAt: Number(parsed.lastSyncFailAt) || 0 }
           }
         } catch (e) { /* 首次运行或无写权限时使用默认列表 */ }
       }
@@ -735,19 +739,34 @@ export default {
       const resolved = await loginFilePath()
       const path = resolved == null ? null : String((resolved && typeof resolved === 'object' && resolved.displayPath) ? resolved.displayPath : resolved)
       if (!lg) return { loggedIn: false, path: path }
-      // 本地 JWT 过期预检：过期则提示重登（不自动清除，等用户确认）
-      let expired = false
+      // 登录失效判定（2026-12-25 裁定：废弃本地 JWT 过期预判）。xq_id_token.exp 与
+      // xq_a_token 的服务端有效性互不跟随——用户实证：JWT 写着 2027 年到期，token 实际
+      // 两周前已被上游拒绝（"用户id无效"），本地判定双向误导（漏报真失效/误报可用态）。
+      // 唯一权威信号是远端证据：syncState.error 属 cookie 失效类（classify 已把 400016/
+      // "用户id无效"归入 cookie_expired，错误随 .xueqiu-watchlist.json 落盘，冷启动即恢复），
+      // 或传输层 M6 降级记忆在冷却窗内（同一证据的另一来源）。
       const jar = cookieJar(lg.cookie)
       const jwt = jar.xq_id_token ? decodeJwt(jar.xq_id_token) : null
-      if (jwt && jwt.exp && Date.now() / 1000 > jwt.exp) expired = true
+      await loadWatchlist()   // 回填磁盘上的同步失败证据：冷启动直接 status 不经过 watchlist.get 也要有证据可判
+      const expired = loginCookieInvalid()
       // 登录文件缺 uid/screenName 字段时（旧版写入/手工编辑）回退到 JWT 解码值
+      //（仅展示用途，不参与失效判定）
       let uid = lg.uid || null
       let screenName = lg.screenName || ''
-      if (jwt && !expired) {
+      if (jwt) {
         if (!uid) uid = jwt.uid || null
         if (!screenName) screenName = String(jwt.cn || jwt.screen_name || jwt.name || '')
       }
       return { loggedIn: !expired, expired: expired, screenName: screenName, uid: uid, path: path, savedAt: lg.savedAt || null, sync: syncInfo() }
+    }
+
+    // cookie 失效的远端证据（见 actLoginStatus 注释）：同步错误分类 + 传输层降级记忆。
+    // 正则匹配落盘后的 '[kind] desc' 形态；kind 枚举真源在 src/host/classify.js，改动须同步。
+    function loginCookieInvalid() {
+      if (login && Date.now() < loginInvalidUntil) return true
+      // 裸 '400016' 不匹配：parse 类错误内嵌上游响应切片可能凑巧含该数字（误判面）；
+      // 归类后的错误恒带 '[cookie_expired]' 标签，历史落盘的 '[api] 用户id无效' 靠 desc 兜住
+      return /\[cookie_expired\]|\[login_required\]|用户id无效|请先登录|未登录|登录已失效|token\s*(无效|错误|过期|失效)|cookie\s*(无效|过期|失效)/i.test(syncState.error)
     }
 
     async function actLoginSave(args) {
@@ -761,10 +780,9 @@ export default {
       if (jwt) {
         uid = jwt.uid || null
         screenName = String(jwt.cn || jwt.screen_name || jwt.name || '')
-        if (jwt.exp && Date.now() / 1000 > jwt.exp) {
-          throw new Error('Cookie 已过期（登录令牌有效期已过），请重新登录雪球后复制新 Cookie')
-        }
       }
+      // （2026-12-25 裁定）不再做本地 JWT exp 预判：新粘贴 Cookie 的有效性只由下面的
+      // 远端校验裁决，本地判定既可能漏报（token 被上游吊销）也可能误报（exp 过期但服务端仍认）
       // uid 只信 JWT：不再回退 jar.u——播种链的 u 是 Date.now()+随机数（设备指纹式假 id），
       // 回退会把它当用户 id 持久化并在 debug RPC 里误导排障（2026-12-15 审查修正）
       // 远端校验 + 探测默认自选组合（不走 getJSON 重试链，校验失败直接报给用户）
@@ -781,6 +799,10 @@ export default {
       login = { cookie: cookie, uid: uid, screenName: screenName, savedAt: Date.now() }
       loginInvalidUntil = 0   // 新 Cookie 写入：清除失效冷却记忆（M6）
       cloudPid = null
+      // 同步健康属于旧身份（同 logout 先例）：身份切换即清——否则旧 cookie 的
+      // [cookie_expired] 证据会把刚通过远端校验的新登录态短暂误判为 expired
+      //（2026-12-25 review (c)2：maybeAutoSync 撞 syncInflight 早退时不自愈）
+      syncState = { okAt: 0, error: '', failAt: 0 }
       cache.clear()   // 身份切换：匿名期缓存的登录态专属数据（云端自选/财务字段）必须失效
       // 登录写盘失败不阻断登录（会话内仍有效，仅重启后丢失）：记事件 + 返回 persistWarning
       // 让 UI 可提示"重启后需重新登录"——静默降级会让磁盘上的旧账号 cookie 在重启后悄然复活
