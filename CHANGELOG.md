@@ -6,6 +6,13 @@
 ## 📋 更新日志
 
 
+- **1.29.4**（2026-12-25）
+  - **修复：Cookie 失效判定废弃本地 JWT 预判，改只认远端证据**（用户实证：JWT 写着 2027 年到期，token 两周前已被上游拒绝）——`xq_a_token` 是不透明随机串、本地无过期字段可读，旧实现拿 `xq_id_token` JWT 的 `exp` 当代理指标，与 `xq_a_token` 的服务端有效性互不跟随，双向误导（漏报真失效/误报可用态）。现 `login.status` 的 `expired` 只认远端证据：cookie 类同步失败（错误随自选文件落盘，`login.status` 冷启动先回填再判定，回填独立于列表采用条件）或传输层 M6 降级记忆（冷却窗内）；`login.save` 删除本地 exp 预判（远端校验唯一权威），身份切换即清旧身份的同步健康（同 logout 先例）。JWT 仅保留 uid/昵称展示回退。
+  - **修复：错误归类补全**——classify（cookie 失效判定单一真源）在 400016 之外把「用户id无效/请先登录/未登录/登录已失效/登录已过期/token错误」等上游文案归入 `cookie_expired`（retryable），触发既有的登录态降级匿名重试与"重新粘贴 Cookie"出路文案；置于 login_required（10022）之后，登录态接口的"需登录"语义不被误翻成 Cookie 失效。
+  - **体验：同步失败升级为全 tab 横幅**——原弱提示只在自选 tab 顶部，而行情走匿名 Cookie 照常刷新，用户没有任何理由点进自选 tab（"两周无感知"的直接原因）。现为所有 tab 显示的 `role=alert` 横幅（登录面板打开时隐藏——面板内已有同一错误行）；Cookie 失效类失败才贴「重新粘贴 Cookie」按钮（network/timeout 等瞬时故障不误导）；账号徽标 `👤⚠`、悬停即见失败原因；横幅文案直接说人话（"登录 Cookie 已失效——自选显示的是本地缓存，行情为匿名数据"）。
+  - **修复：syncWarn null 解引用打崩 dock 槽位**——新横幅的三元表达式在 syncWarn 为 null 时命中的恰是 else 分支、裸引用 `.error`，面板整体不渲染（e2e 哨兵抓获，全量 12+1skip 通过）；先档 null 再进三元。
+  - QA：JWT 预判用例重写为远端证据语义（本地 exp 过期但无服务端证据不判失效），新增「用户id无效归类落盘判失效」「冷启动直接 status 判失效（默认列表边界）」；AGENTS.md 同步健康规则更新。离线全量 12/12（254 断言）、单测 107/107、e2e 12+1skip。
+
 - **1.29.3**（2026-12-24）
   - **修复：目录站安全扫描误记红线**——awesome-dsh-plugin 静态扫描把 `qa/fence.mjs` 防伪造测试里的恶意域名字面量（回环前缀拼接外部域名）当成真实外联，挂为 `capabilityRedLine` 显示在收录条目上（`capabilityCheckedAt` 停在 2026-09-24）。测试语义不变，域名字面量改为运行时拼接构造，扫描器不再命中；fence 23/23 通过。插件本身从未有该外联行为——发布包（`files` 白名单）不含 qa 目录。
   - **文档：README / README.en 首屏转化改造**——一句话定位前置（免登录/一行安装/零配置）；安装命令（含 dsh 0.3.0-rc.1+ 兼容前提）与主面板截图上移至首屏；「与同类行情插件」对比表按真实竞品维度重做（安装方式/配置成本/雪球社区数据/Agent 工具/请求防护），并新增英文版对比表；截图章节去掉与首屏重复的主面板图。无功能变更。
@@ -264,6 +271,13 @@
 
 ## Changelog (English)
 
+
+- **1.29.4** (2026-12-25)
+  - **Fix: cookie-expiry detection drops the local JWT pre-check, now trusts remote evidence only** (user-verified: the JWT still claimed expiry in 2027 while the token had been rejected upstream for two weeks) — `xq_a_token` is an opaque string with no locally readable expiry, and the old proxy via the `xq_id_token` JWT `exp` does not track server-side validity, misleading in both directions (missing real failures / false "still logged in"). `login.status` `expired` now requires remote evidence: a cookie-class sync failure (persisted with the watchlist file; `login.status` back-fills it before judging on cold start, independent of the list-adoption condition) or the transport-layer M6 downgrade memory (cooldown window). `login.save` drops its local exp pre-check (remote validation is the sole authority) and clears the old identity's sync health on identity switch (same precedent as logout). JWT is kept only as a uid/screen-name display fallback.
+  - **Fix: error classification expanded** — classify (single source of truth for the cookie-invalid verdict) now maps "用户id无效 / 请先登录 / 未登录 / 登录已失效 / 登录已过期 / token错误" upstream descriptions to `cookie_expired` (retryable) beyond the 400016 code, triggering the existing anonymous-downgrade retry and the "re-paste Cookie" guidance; ordered after login_required (10022) so a login-wall on login-only endpoints is not mistranslated as a dead Cookie.
+  - **UX: sync failure upgraded to an all-tabs banner** — the old weak hint lived only at the top of the watchlist tab, while quotes kept refreshing via the anonymous cookie, so users had no reason to visit that tab (the direct cause of "two weeks unnoticed"). It is now a `role=alert` banner on every tab (hidden while the login panel is open — the panel already shows the same error); the "Re-paste Cookie" button appears only for cookie-class failures (network/timeout transients no longer mislead); the account badge shows `👤⚠` with the failure reason on hover; banner copy speaks plainly ("Login Cookie has expired — watchlist shows the local cache, quotes are anonymous data").
+  - **Fix: syncWarn null dereference crashed the dock slot** — the new banner's ternary hit the else branch when syncWarn was null and dereferenced `.error` there, crashing the whole panel (caught by the e2e sentinels; full suite 12+1skip passes); null is now guarded before the ternary.
+  - QA: JWT-pre-check cases rewritten to the remote-evidence semantics (a locally expired exp with no server evidence no longer counts as expired); new cases for "用户id无效 classified, persisted, judged expired" and "cold-start direct login.status judges from disk evidence (default-list edge)"; AGENTS.md sync-health rules updated. Offline full suite 12/12 (254 assertions), unit 107/107, e2e 12+1skip.
 
 - **1.29.3** (2026-12-24)
   - **Fix: catalog security-scan red flag removed** — the awesome-dsh-plugin static scan treated the hostile-host literal in the `qa/fence.mjs` anti-spoofing test (loopback prefix joined to an external domain) as real outbound traffic and pinned it as a `capabilityRedLine` on the catalog entry (`capabilityCheckedAt` stuck at 2026-09-24). Test semantics unchanged; the literal is now built at runtime so scanners no longer match it. fence 23/23 pass. The plugin never made such a connection — the published package (`files` allowlist) does not include `qa/`.

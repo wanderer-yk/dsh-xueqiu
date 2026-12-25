@@ -1,6 +1,6 @@
 {
   "name": "dsh-xueqiu",
-  "version": "1.29.3",
+  "version": "1.29.4",
   "description": "雪球股票行情面板 — DeepSeek Harness 免登录查看 A股/港美股实时行情、K线/分时图、热榜、搜索、7x24 快讯与热议 KOL，嵌入式面板 + 可拖拽行情徽标，免 API Key，内置请求节流、TTL 缓存与 Cookie 自动续期。A login-free Xueqiu stock market panel for DeepSeek Harness: live A-share/HK/US stock quotes, candlestick & minute charts, hot lists, search and 7x24 news — no API keys, docks above the composer.",
   "keywords": [
     "dsh",
