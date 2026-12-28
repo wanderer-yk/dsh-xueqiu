@@ -52,6 +52,10 @@ jobs:
           # 降级警告）；结构关（安装/组合树/启动/boot 清单/bundle 格式/栅栏）仍硬
           # FAIL——内核断裂（inject 键迁移/加载契约变更）全部落在结构关上
           SMOKE_LIVE: warn
+      - name: Install Chromium (headed build, headless via new headless mode)
+        # 首跑实证（run 52251522380）：漏装浏览器时 E2E 在 auth.setup 即挂，
+        # 红灯噪音会掩盖真信号——与 check.yml e2e job 同款步骤
+        run: pnpm exec playwright install --with-deps chromium
       - name: Browser E2E against latest kernel
         run: pnpm exec playwright test -c e2e/playwright.config.mjs
         env:
@@ -85,3 +89,12 @@ jobs:
             EXISTING=$(gh issue list --label dsh-canary --state open --json number --jq '.[0].number')
             gh issue comment "$EXISTING" --body "$BODY"
           fi
+      - name: Close stale canary issues on green
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 绿灯即收口：修复发版后的首个成功巡检自动关闭仍开着的 canary issue
+          for N in $(gh issue list --label dsh-canary --state open --json number --jq '.[].number'); do
+            gh issue close "$N" --comment "本轮 dsh-canary（$(dsh --version)）全绿，自动关闭。"
+          done
