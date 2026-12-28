@@ -14,8 +14,10 @@ import { stableStateDir, pickCloudPid } from './paths.js'
 import { makeHttp } from './transport.js'
 
 export default {
-  // timer 服务提供 ctx.timeout / ctx.interval（调度闸门、看门狗、轮询全部经由它）
-  inject: ['timer'],
+  // std:timer 服务提供 ctx.timeout / ctx.interval（调度闸门、看门狗、轮询全部经由它）。
+  // DSH 0.4.0 起 timer 服务键迁入 std 命名空间（upgrade-guide v0.4.0-alpha.2 cordis-std-timer）：
+  // 注入旧键 'timer' 的插件不再激活（fiber 恒 pending）。
+  inject: ['std:timer'],
   apply(ctx) {
     const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     const BASE = 'https://stock.xueqiu.com'

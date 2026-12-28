@@ -27,7 +27,7 @@ try { unlinkSync(path.join(root, 'e2e', '.auth', 'storage-state.json')) } catch 
 // 版本哨兵（fail-loud，2026-12-15）：CI/本地钉的 dsh 版本与 e2e lane 绑定——宿主升级后
 // 合成引导/会话格式/token 流可能静默失效而非报错（历史上 rc.2 改鉴权语义曾整 lane 假绿）。
 // 预期版本可用 DSH_EXPECTED_VERSION 覆盖；升 dsh 版本时同步改 check.yml 的安装行 + 此处。
-const DSH_EXPECTED_VERSION = process.env.DSH_EXPECTED_VERSION ?? '0.3.0-rc.4'
+const DSH_EXPECTED_VERSION = process.env.DSH_EXPECTED_VERSION ?? '0.4.0-rc.1'
 try {
   const v = spawnSync(dshBin, ['--version'], { encoding: 'utf8' })
   const actual = String((v.stdout || '') + (v.stderr || '')).trim()

@@ -14,7 +14,8 @@ import { xqParseResult } from './parse.js'
 import { cssVarColor, klcPalette, klcStyles, minuteArea } from './chart-styles.js'
 
 export default {
-  inject: ['timer'],
+  // DSH 0.4.0 起 timer 服务键改为 std:timer（同 host 侧；ctx.timeout/interval 仍混入 ctx）
+  inject: ['std:timer'],
   apply(ctx) {
     // 样式注入接缝（P1-A）：动态运行时用宿主 styles 服务；静态 bundle 自管 <style> 标签
     // （随插件停用移除交给卸载流程）。运行时判定取代 gen-static.py 的文本替换。

@@ -530,7 +530,8 @@ function klcStyles(kind, pal) {
 
 // src/client/plugin.js
 return {
-  inject: ["timer"],
+  // DSH 0.4.0 起 timer 服务键改为 std:timer（同 host 侧；ctx.timeout/interval 仍混入 ctx）
+  inject: ["std:timer"],
   apply(ctx) {
     function insertCss(css) {
       if (typeof styles !== "undefined" && styles && typeof styles.insert === "function") {

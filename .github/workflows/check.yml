@@ -29,13 +29,15 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        # 钉 0.3.0-rc.4（2026-12-22）：本机实测 static-smoke 7/7 + Playwright E2E 10/1skip
-        # 全绿（rc.2 的 web 鉴权语义变更对本插件无影响；e2e 侧修复陈旧 storageState 复用）。
+        # 钉 0.4.0-rc.1（2026-12-28）：DSH 0.4.0 起 timer 服务键迁入 std:timer
+        # （upgrade-guide v0.4.0-alpha.2 cordis-std-timer），插件 inject 已随之切换，
+        # 0.3.x 下插件不再激活——本插件自 1.29.5 起基线为 dsh 0.4.0-rc.1+。
+        # 本机实测 static-smoke 7/7 全绿（tarball 安装/组合树/boot/清单/bundle/RPC/栅栏）。
         # 原注释：@latest 显式走 dist-tag 解析（不做 semver 匹配）：@deepseek-ai/dsh 至今只发
         # prerelease（rc/alpha），裸包名可能被按范围 * 解析——* 不匹配 prerelease，
         # 报 ETARGET "No matching version found for @deepseek-ai/dsh@*"（2026-10-23 起
-        # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时无需改此行。
-        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
+        # CI 全红的根因，2026-12-11 定位）。升 dsh 版本时需同步改两处安装行 + e2e 版本哨兵默认值。
+        run: npm i -g @deepseek-ai/dsh@0.4.0-rc.1 pnpm@10
       - name: Install dependencies
         # gen-static.py 的 host 产物改由 esbuild 打包（2026-12-15），drift 校验依赖 devDependencies
         run: pnpm install --frozen-lockfile
@@ -150,7 +152,7 @@ jobs:
         with:
           node-version: 22
       - name: Install dsh CLI + pnpm
-        run: npm i -g @deepseek-ai/dsh@0.3.0-rc.4 pnpm@10
+        run: npm i -g @deepseek-ai/dsh@0.4.0-rc.1 pnpm@10
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install Chromium (headed build, headless via new headless mode)

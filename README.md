@@ -11,7 +11,7 @@
 中文 | [English](./README.en.md)
 
 ```bash
-# 需要 dsh 0.3.0-rc.1+；装完重启一次 dsh web 即可
+# 需要 dsh 0.4.0-rc.1+（dsh 0.3.x 请安装 dsh-xueqiu@1.29.4）；装完重启一次 dsh web 即可
 dsh plugin --profile web add dsh-xueqiu
 ```
 
@@ -64,7 +64,7 @@ dsh plugin --profile web add dsh-xueqiu
 
 ### 标准 bundle 插件（推荐）
 
-> **适配内核**：dsh 0.3.0-rc.1+（CI 按此版本跑静态冒烟 / Playwright E2E / live 全链路验证）。已收录于 [awesome-dsh-plugin](https://awesome-dsh-plugin.com) 目录，装了 dshmarket 等市场类插件的也可在市场内搜索 `dsh-xueqiu`。
+> **适配内核**：dsh 0.4.0-rc.1+（CI 按此版本跑静态冒烟 / Playwright E2E / live 全链路验证；dsh 0.3.x 用户请沿用 dsh-xueqiu@1.29.4——0.4.0 起 timer 服务键迁入 `std:timer`，插件随内核版本切换基线）。已收录于 [awesome-dsh-plugin](https://awesome-dsh-plugin.com) 目录，装了 dshmarket 等市场类插件的也可在市场内搜索 `dsh-xueqiu`。
 
 ```bash
 dsh plugin --profile web add dsh-xueqiu

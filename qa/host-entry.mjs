@@ -12,7 +12,7 @@ function ok(cond, name, detail) {
 const loader = await loadStaticPluginLoader()
 const plugin = loader()
 ok(plugin && typeof plugin === 'object', 'src/index.js 再导出可达', typeof plugin)
-ok(Array.isArray(plugin.inject) && plugin.inject.includes('timer'), '入口 inject 声明完整', JSON.stringify(plugin.inject))
+ok(Array.isArray(plugin.inject) && plugin.inject.includes('std:timer'), '入口 inject 声明完整（DSH 0.4.0 std:timer 键）', JSON.stringify(plugin.inject))
 ok(typeof plugin.apply === 'function', '入口 apply 可调用')
 
 const failed = results.filter((r) => !r).length
