@@ -10,6 +10,7 @@
 ## 质量关卡与发布
 
 - `npm run check` 全量（含 strict 静态冒烟，**发版前必跑**）/ `npm run check:fast` 快速（drift + 语法 + 离线套件）。
+- 内核兼容性三件套（2026-12-28）：`engines.dsh` 声明支持范围（失配时插件页可见报错，不再静默 pending）；`dsh-canary` 每日对 @latest 巡检（红灯→自动 issue）；DSH 升级排查 SOP 见 `docs/dsh-upgrade-checklist.md`（改 inject 键/接触面相关代码后须同步 CI 钉版 + e2e 哨兵 + engines.dsh + README 矩阵）。
 - 浏览器 E2E：`E2E_PORT=3080 pnpm exec playwright test -c e2e/playwright.config.mjs`（~1 分钟）；改 e2e 前必读 `docs/E2E-PLAYWRIGHT.md`。
 - 发布：权威流程见 `docs/RELEASE.md`（checklist + trusted publishing 三坑 + 失败排障）。tag 推送即由 `.github/workflows/publish.yml` 自动 npm publish（OIDC，无 token）；手动 `npm publish` 仅作兜底，且**必须显式指定官方 registry**（本机 `~/.npmrc` 指向 npmmirror）。发版硬约束：**HEAD CI 必须 success**（`gh run list --limit 1`），红灯禁止发版。
 

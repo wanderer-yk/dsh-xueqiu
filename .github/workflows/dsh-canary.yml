@@ -1,0 +1,87 @@
+name: dsh-canary
+
+# DSH 内核金丝雀（2026-12-28）：每日对 @deepseek-ai/dsh@latest 跑全套结构关卡。
+# 动机：0.4.0 的 timer→std:timer 服务键迁移使 1.29.4 静默 pending（用户实证后才修，
+# 检出滞后数天）——check.yml 只测钉版内核，内核当晚发布没人知道；canary 负责在
+# 上游发布后 24h 内把断裂变成 issue。与 check.yml 互补：check 回答"当前代码对已
+# 声明内核是否健康"，canary 回答"对上游最新内核是否健康"。
+# 红灯 ≠ 必改插件：也可能是上游 @latest 自身坏包，或 engines.dsh 范围需放宽——
+# 先读 run 日志与上游 upgrade-guide（SOP：docs/dsh-upgrade-checklist.md）。
+# 观测性 job，不参与发版门禁（RELEASE.md 的硬关卡只看 check workflow）。
+
+on:
+  schedule:
+    - cron: '30 21 * * *' # 每天 UTC 21:30（北京 05:30），错开 check.yml 的 21:00
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  canary:
+    # 钉 24.04：26.04 runner 有 curl token 鉴权异常 + Playwright 不支持装
+    # chromium 两个已实证问题（见 check.yml 对应注释）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install dsh CLI (latest dist-tag) + pnpm
+        # 必须显式 @latest dist-tag：裸包名按范围 * 解析、不匹配 prerelease 报
+        # ETARGET（2026-10-23 起 CI 全红的根因，详见 check.yml 同款注释）。
+        # canary 的存在意义就是追 @latest，绝不钉版本。
+        run: |
+          npm i -g @deepseek-ai/dsh@latest pnpm@10
+          echo "DSH_CANARY_VERSION=$(dsh --version)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Offline unit tests (mock shell, no network)
+        run: node qa/run-all.mjs --full
+      - name: Static install smoke (real user path, structure gates)
+        run: bash scripts/static-smoke.sh
+        env:
+          SMOKE_PORT: 3199
+          # 同 check.yml：GitHub 出口 IP 恒被雪球边缘拦截，数据关 warn（上游错误
+          # 降级警告）；结构关（安装/组合树/启动/boot 清单/bundle 格式/栅栏）仍硬
+          # FAIL——内核断裂（inject 键迁移/加载契约变更）全部落在结构关上
+          SMOKE_LIVE: warn
+      - name: Browser E2E against latest kernel
+        run: pnpm exec playwright test -c e2e/playwright.config.mjs
+        env:
+          E2E_PORT: '3080'
+          # 版本哨兵按"实际装到的 canary 版本"自校验（start-dsh 引导的就是这个二进制）
+          DSH_EXPECTED_VERSION: ${{ env.DSH_CANARY_VERSION }}
+      - name: Open or update canary failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CANARY_VERSION: ${{ env.DSH_CANARY_VERSION }}
+        run: |
+          # 防御：仓库首次红灯时 label 可能尚不存在（不存在时 gh issue create --label 有失败风险）
+          gh label create dsh-canary --color B60205 --description "DSH 内核金丝雀巡检红灯" --force >/dev/null 2>&1 || true
+          TITLE="DSH 内核 canary 红灯（${CANARY_VERSION:-unknown}）"
+          BODY=$(cat <<EOF
+          dsh-canary 每日巡检对 \`@deepseek-ai/dsh@latest\`（${CANARY_VERSION:-unknown}）失败。
+          Run: ${RUN_URL}
+
+          可能原因（按概率排序）：
+          1. 上游内核引入破坏性变更、插件接触面被改——读安装目录 \`docs/upgrade-guide/README.md\` 索引，按 \`docs/dsh-upgrade-checklist.md\` 的 SOP 排查修复；
+          2. \`engines.dsh\` 范围尚未覆盖该版本（冒烟若是 incompatible-version 拒装即此项——插件实际可跑时只需放宽范围并发版）；
+          3. 上游 @latest 自身坏包——查 dsh release notes / 等下一个 prerelease，勿盲目改插件。
+          EOF
+          )
+          OPEN_COUNT=$(gh issue list --label dsh-canary --state open --json number --jq 'length')
+          if [ "$OPEN_COUNT" = "0" ]; then
+            gh issue create --label dsh-canary --title "$TITLE" --body "$BODY"
+          else
+            EXISTING=$(gh issue list --label dsh-canary --state open --json number --jq '.[0].number')
+            gh issue comment "$EXISTING" --body "$BODY"
+          fi
